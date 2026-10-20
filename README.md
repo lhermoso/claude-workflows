@@ -251,11 +251,11 @@ Autonomous issue processor — analyzes dependencies between issues, batches ind
 | `--skip-review` | `false` | Create PRs without the review phase |
 | `--full-review` | `false` | Use Claude↔Codex review loop instead of basic review |
 | `--get-all` | `false` | Process all open issues regardless of assignment. By default, issues already assigned to someone else are skipped |
-| `--plan-model=M` | `fable` | Model for planner agents (`fable\|opus\|sonnet\|haiku`) |
+| `--plan-model=M` | `opus` | Model for planner agents (`opus\|fable\|sonnet\|haiku`) |
 | `--code-model=M` | `opus` | Model for coder agents |
-| `--review-model=M` | `fable` | Model for reviewer agents |
+| `--review-model=M` | `opus` | Model for reviewer agents |
 
-**Model routing:** planning (root cause, `.pair/PLAN.md`, the single Codex plan review) and reviewing (plan-adherence verification, Codex finding triage, merge decision) run on the **`fable`** alias, falling back to **`opus`** if fable is unavailable. Code — tests, implementation, review fixes, commits, PRs — is written by the **`opus`** alias. Aliases always resolve to the latest model of each family; the workflows never pin a full model id. A planner never implements and a reviewer never edits files; fixes always go back through a coder agent.
+**Model routing:** planning (root cause, `.pair/PLAN.md`, the single Codex plan review) and reviewing (plan-adherence verification, Codex finding triage, merge decision) and code (tests, implementation, review fixes, commits, PRs) all run on the **`opus`** alias — always the latest Opus, never a pinned id. Planner and reviewer are never downgraded to a smaller model; use `--plan-model=fable --review-model=fable` to put planning and judging on fable instead. A planner never implements and a reviewer never edits files; fixes always go back through a coder agent.
 
 **How it works:**
 1. Fetches all open issues (or filtered subset), skipping issues assigned to others (unless `--get-all`)
@@ -313,11 +313,11 @@ Full pipeline: create an issue (if needed), fix it, create a PR, and self-review
 |------|-------------|
 | `--plan-review` | Redundant — one Codex plan review before implementation is the default (disable with `--no-plan-review`) |
 | `--full-review` | Claude↔Codex iterative review loop after implementation |
-| `--plan-model=M` | Model for the planner agent (default `fable`, fallback `opus`) |
+| `--plan-model=M` | Model for the planner agent (default `opus`) |
 | `--code-model=M` | Model for the coder agent (default `opus`) |
-| `--review-model=M` | Model for reviewer agents (default `fable`, fallback `opus`) |
+| `--review-model=M` | Model for reviewer agents (default `opus`) |
 
-**Model routing:** the plan and every review run on the **`fable`** alias (fallback **`opus`**); the code is written by the **`opus`** alias — always the latest of each family, never a pinned id. Planner, coder, and reviewer are separate agents — the coder cannot silently redesign the plan (it must return `plan_rejected` instead), and the reviewer cannot edit files.
+**Model routing:** planner, reviewer, and coder all run on the **`opus`** alias — always the latest Opus, never a pinned id (`--plan-model=fable --review-model=fable` to move planning and judging to fable). Planner, coder, and reviewer are separate agents — the coder cannot silently redesign the plan (it must return `plan_rejected` instead), and the reviewer cannot edit files.
 
 **How it works:**
 1. **Detects mode:** number → fix existing issue; text → create new issue first

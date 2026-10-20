@@ -1,7 +1,7 @@
 ---
 allowed-tools: Bash(git:*), Bash(gh:*), Task
 argument-hint: [label:filter] [--max-parallel=N] [--dry-run] [--get-all] [--no-plan-review] [--basic-review] [--no-verify] [--plan-model=M] [--code-model=M] [--review-model=M]
-description: Autonomous issue processor - analyzes dependencies, batches independent issues, repeats until done. Plans and reviews run on the fable alias (fallback opus), code is written by the opus alias — always the latest model of each family, never a pinned id. ALL quality gates ON by default: a single Codex plan review before coding, plan-adherence verification after coding, the Claude↔Codex full-review loop (Codex gets requirements + plan + report + diff, four gates, BLOCKER/HIGH/MEDIUM/LOW), and a CI gate — required checks green on the final SHA — before merge. Opt out with --no-plan-review / --no-verify / --basic-review; the CI gate cannot be opted out.
+description: Autonomous issue processor - analyzes dependencies, batches independent issues, repeats until done. Planner, reviewer, and coder all run on the opus alias — always the latest Opus, never a pinned id. ALL quality gates ON by default: a single Codex plan review before coding, plan-adherence verification after coding, the Claude↔Codex full-review loop (Codex gets requirements + plan + report + diff, four gates, BLOCKER/HIGH/MEDIUM/LOW), and a CI gate — required checks green on the final SHA — before merge. Opt out with --no-plan-review / --no-verify / --basic-review; the CI gate cannot be opted out.
 ---
 
 # Autonomous Issue Drainer
@@ -32,9 +32,9 @@ Arguments: **$ARGUMENTS**
 | `--no-plan-review` | false | Skip the DEFAULT single Codex plan review before coding. Claude writes the plan, Codex reviews it once against real code (diagnosis + fix side-effects), Claude absorbs the findings into the plan, then coding starts — no re-review round. Plan + review written to `.pair/` (gitignored, local to the worktree — never committed). |
 | `--no-verify` | false | Skip the DEFAULT Phase 5.5 plan-adherence verification: an inline pass checks each plan claim against the PR diff, reverse-traces unplanned changes, and posts an Implementation Report on each PR. PLAN_NOT_MET PRs are blocked from auto-merge. |
 | `--get-all` | false | Process all open issues regardless of who is assigned. Without this flag, issues already assigned to someone else are skipped. |
-| `--plan-model=M` | `fable` | Override the planner model (`fable\|opus\|sonnet\|haiku`). |
+| `--plan-model=M` | `opus` | Override the planner model (`opus\|fable\|sonnet\|haiku`). |
 | `--code-model=M` | `opus` | Override the coder model. |
-| `--review-model=M` | `fable` | Override the reviewer model. |
+| `--review-model=M` | `opus` | Override the reviewer model. |
 
 The legacy `--plan-review` / `--full-review` flags are accepted but redundant — they are now the default behavior. Fastest escape hatch (roughly the old default): `--no-plan-review --no-verify --basic-review`.
 
@@ -44,23 +44,23 @@ The legacy `--plan-review` / `--full-review` flags are accepted but redundant �
 
 | Role | Covers | Model | Fallback |
 |------|--------|-------|----------|
-| **Planner** | root-cause investigation, writing and revising `.pair/PLAN.md`, running the single Codex plan review and absorbing its findings | `fable` (alias → latest Fable) | `opus` |
-| **Reviewer** | plan-adherence verification + Implementation Report, basic diff review, triaging Codex `BLOCKER`/`HIGH` findings, merge decisions | `fable` (alias → latest Fable) | `opus` |
+| **Planner** | root-cause investigation, writing and revising `.pair/PLAN.md`, running the single Codex plan review and absorbing its findings | `opus` (alias → latest Opus) | — |
+| **Reviewer** | plan-adherence verification + Implementation Report, basic diff review, triaging Codex `BLOCKER`/`HIGH` findings, merge decisions | `opus` (alias → latest Opus) | — |
 | **Coder** | failing test, implementation, lint/test runs, CHANGELOG, commits, PR creation, applying fixes the reviewer decided to accept | `opus` (alias → latest Opus) | — |
 
 Rules:
 
 1. **Every `Task` launch passes an explicit `model`.** Never inherit the session model — the routing above is the contract.
-2. **Fable fallback:** if a launch with `model: fable` fails because the model is unavailable/invalid/over quota, retry the *identical* launch once with `model: opus`, and log `⚠️ fable unavailable — <role> downgraded to opus`. Never downgrade a planner or reviewer to a smaller model (`sonnet`/`haiku`): planning and judging stay on fable or opus.
-3. **Coder agents never plan.** A coder receives a finished `.pair/PLAN.md` and implements it. If the coder believes the plan is wrong, it stops and returns `"status": "plan_rejected"` with the reason — the planner (fable) revises, then the coder resumes. Coders do not silently redesign.
+2. **No silent downgrade:** if a launch with `model: opus` fails because the model is unavailable/invalid/over quota, retry the *identical* launch once; if it fails again, stop and report the failure. Never downgrade a planner or reviewer to a smaller model (`sonnet`/`haiku`): planning and judging stay on opus (or whatever `--plan-model` / `--review-model` names).
+3. **Coder agents never plan.** A coder receives a finished `.pair/PLAN.md` and implements it. If the coder believes the plan is wrong, it stops and returns `"status": "plan_rejected"` with the reason — the planner (opus) revises, then the coder resumes. Coders do not silently redesign.
 4. **Reviewers never write code.** A reviewer produces verdicts and a fix list; the fixes are applied by a coder agent (opus).
 5. **Codex is unchanged** — it stays the external adversarial reviewer on its own default model. Never pass `--model` / `-c model=...` to Codex.
 6. **Subagents run Codex in the FOREGROUND.** Any agent launched via `Task` (planner, reviewer, coder) must invoke `codex exec` as a **blocking** call and stay in the same turn until it returns. Never start Codex with `run_in_background` and then end the turn waiting for a task notification — **a subagent is not woken by its own background task**, so the turn simply ends and the agent sits idle until the orchestrator notices (observed: ~20 min lost per planner). If something is backgrounded anyway, poll it with `BashOutput` in a loop **within the same turn** until it exits. Only the main orchestrator loop may background work and rely on being re-invoked.
-7. The dependency/wave analysis in Phases 2–3 is planning work; when it is non-trivial (>10 issues or ambiguous chains), delegate it to a planner agent (`fable`) instead of doing it in the main loop.
+7. The dependency/wave analysis in Phases 2–3 is planning work; when it is non-trivial (>10 issues or ambiguous chains), delegate it to a planner agent (`opus`) instead of doing it in the main loop.
 8. **Never invoke `codex exec review` — it DISCARDS findings.** Every Codex call in this workflow, plan review and code review alike, uses plain `codex exec - -s <mode> --ephemeral --json` with the prompt on stdin — `read-only` for the plan review and the improvement passes, `workspace-write` (with a writable `TMPDIR`, per `full-review.md`) for the code review so Codex can run the test suite. Measured on a real drain (COTIntelligence, 8 branches): on one branch the `review` subcommand returned a clean 249-character review *after 7 genuine file reads*, while the **same prompt** through `codex exec -` found two real defects and returned `VERDICT: CHANGES_REQUESTED`; across all eight branches the subcommand never once emitted the VERDICT line. So it is not only the verdict line that is lost — the findings are. **A zero-finding review from `codex exec review` is not evidence that a branch is clean; it is no evidence at all.** If one is ever produced, discard it and re-run through plain `codex exec`.
 9. **The code reviewer receives THREE inputs, every iteration:** (1) original requirements — issue body + comments + PR description; (2) the implementation plan — `<worktree>/.pair/PLAN.md` plus the Implementation Report Phase 5.5 wrote to `<worktree>/.pair/REPORT.md`; (3) the diff (`HEAD` vs `origin/<base>`). `$REVIEW_PROMPT` is **always** the Phase 1 template from `~/.claude/commands/full-review.md`, assembled with those inputs. Never send a bare word or a diff-only prompt — without the plan the reviewer cannot check architecture deviations, without the issue it cannot check requirements. Severity is `BLOCKER` / `HIGH` / `MEDIUM` / `LOW` with axis tags `[CORRECTNESS]` / `[AC]` / `[ARCH]` / `[SECURITY]` / `[CI]`; only BLOCKER and HIGH block. Every finding carries file, relevant code, why, reproduction scenario, proposed correction; Codex proposes, the reviewer triages, the coder applies. Codex never edits. **This is why worktrees survive until Phase 6 finishes** — `.pair/` lives only there.
 10. **CI is a gate, not a report.** Codex LGTM alone never merges a PR. `/full-review` Phase 3.5 waits for the checks on the final SHA and requires every required status context green. `CI_FAILED` → `[BLOCKER][CI]` finding, coder fixes, Codex re-reviews. `CI_MISSING` (a check that never ran — billing, quota, runner, provider) is missing evidence, never a pass: hold the PR with a comment and move on. Local test runs, the coder's or Codex's, never substitute. This workflow never changes branch protection and never uses `--admin` to bypass a failing or missing check.
-11. **Always aliases, never pinned ids.** Every model reference in this workflow is an alias (`fable`, `opus`, `sonnet`, `haiku`) that Claude Code resolves to the latest model of that family at launch time. Never write a full model id (a `claude-<family>-<version>` string) in a `Task` launch, a flag default, or these docs — a pinned id silently freezes the pipeline on an old model when the family moves. Aliases are also what the `--*-model=M` overrides accept.
+11. **Always aliases, never pinned ids.** Every model reference in this workflow is an alias (`opus`, `fable`, `sonnet`, `haiku`) that Claude Code resolves to the latest model of that family at launch time. Never write a full model id (a `claude-<family>-<version>` string) in a `Task` launch, a flag default, or these docs — a pinned id silently freezes the pipeline on an old model when the family moves. Aliases are also what the `--*-model=M` overrides accept.
 ---
 
 ## CRITICAL: Context Management
@@ -200,12 +200,12 @@ done
 
 This marks the issues as in-progress so other contributors (or other `/drain-issues` sessions) don't pick them up simultaneously.
 
-### Step 4.1: Launch Planner Agents (model: `fable`, fallback `opus`)
+### Step 4.1: Launch Planner Agents (model: `opus`)
 
 For each issue in the current wave, launch a **planner** Task agent — parallel, respecting `--max-parallel`. Planners investigate and write the plan; they do **not** implement.
 
 ```
-Launch N parallel Task agents with model: "fable" (on failure retry once with model: "opus"):
+Launch N parallel Task agents with model: "opus" (on failure retry the identical launch once; never downgrade):
 
 Each planner receives:
 "Plan the fix for issue #XX. You are the PLANNER — do not implement anything, do not write production code, do not commit. Your deliverable is a reviewed plan.
@@ -379,7 +379,7 @@ Each coder receives:
 - Create an atomic conventional commit: fix|feat(scope): description - Fixes #XX (NO Co-Authored-By, no Claude/Anthropic attribution).
 - Push and create a PR linked to the issue (no Claude attribution in the body). If there were unresolved plan-review concerns, list them under `## Unresolved Codex concerns`.
 
-ESCALATION: if implementing reveals the plan is wrong (root cause misidentified, the specified change is impossible or would break a caller the plan didn't consider), STOP. Do not improvise a different fix. Return status `plan_rejected` with the specific reason and the evidence (<file>:<line>). The main loop will send it back to the planner (fable) for revision and then relaunch you.
+ESCALATION: if implementing reveals the plan is wrong (root cause misidentified, the specified change is impossible or would break a caller the plan didn't consider), STOP. Do not improvise a different fix. Return status `plan_rejected` with the specific reason and the evidence (<file>:<line>). The main loop will send it back to the planner (opus) for revision and then relaunch you.
 
 IMPORTANT - Do NOT remove your worktree when done — Phase 5.5 verification reads `.pair/PLAN.md` from it (gitignored, exists only there). Cleanup happens in the main loop after merge.
 
@@ -389,7 +389,7 @@ IMPORTANT - Return ONLY this minimal JSON (no other text):
 
 **On `brief_gaps`:** non-blocking, but log them in the wave summary. A recurring gap means the planner's `.pair/CONTEXT.md` template needs a section — fixing it once removes the duplicated reads permanently.
 
-**On `plan_rejected`:** relaunch the planner agent (`fable`) for that issue with the coder's rejection reason appended to the prompt, have it revise `.pair/PLAN.md` directly (no new Codex review), then relaunch the coder. Max 1 round-trip per issue; after that, mark the issue failed and move on.
+**On `plan_rejected`:** relaunch the planner agent (`opus`) for that issue with the coder's rejection reason appended to the prompt, have it revise `.pair/PLAN.md` directly (no new Codex review), then relaunch the coder. Max 1 round-trip per issue; after that, mark the issue failed and move on.
 
 ### Process in Sub-Batches (Context Safety)
 
@@ -398,13 +398,13 @@ If wave has 4+ issues, split into sub-batches of 2. Each sub-batch runs plan →
 ```
 Wave 1 has 6 issues: [#12, #15, #22, #41, #28, #33]
 
-Sub-batch 1: plan #12, #15 in parallel (fable) → code #12, #15 in parallel (opus)
+Sub-batch 1: plan #12, #15 in parallel (opus) → code #12, #15 in parallel (opus)
   → Collect minimal results
 
-Sub-batch 2: plan #22, #41 (fable) → code #22, #41 (opus)
+Sub-batch 2: plan #22, #41 (opus) → code #22, #41 (opus)
   → Collect minimal results
 
-Sub-batch 3: plan #28, #33 (fable) → code #28, #33 (opus)
+Sub-batch 3: plan #28, #33 (opus) → code #28, #33 (opus)
   → Collect minimal results
 ```
 
@@ -440,7 +440,7 @@ Skip only if `--no-verify` was passed.
 
 This phase asks a different question than review: not "is the code good?" but **"is the code what the plan said we'd build?"** It runs once per wave, after PRs are created (Phase 5) and BEFORE review/merge (Phase 6).
 
-**Who runs it:** verification is reviewer work, so it runs in a **reviewer agent (`model: "fable"`, fallback `"opus"`)** — one agent per PR, launched **sequentially, one at a time**. This is not fan-out: exactly one agent per PR, no per-claim agents, no refuter agents, no Workflow. The main loop only collects each agent's JSON verdict.
+**Who runs it:** verification is reviewer work, so it runs in a **reviewer agent (`model: "opus"`)** — one agent per PR, launched **sequentially, one at a time**. This is not fan-out: exactly one agent per PR, no per-claim agents, no refuter agents, no Workflow. The main loop only collects each agent's JSON verdict.
 
 **Cost rule: budget ONE `gh pr diff` per PR plus targeted file reads.** Do not re-review code quality — that is Phase 6's job.
 
@@ -455,7 +455,7 @@ For each successful PR in the wave (from the coder JSON: issue, pr, worktree):
 
 ### Step 2 — Verify each PR in a reviewer agent, one at a time
 
-For each PR in the wave, launch ONE reviewer agent (`model: "fable"`, fallback `"opus"`) with the instructions below. Wait for it to return before launching the next PR's reviewer. The agent returns only:
+For each PR in the wave, launch ONE reviewer agent (`model: "opus"`) with the instructions below. Wait for it to return before launching the next PR's reviewer. The agent returns only:
 
 ```json
 {"pr": 45, "issue": 12, "verdict": "PLAN_MET|PLAN_NOT_MET", "counts": {"matched": 5, "diverged": 1, "missing": 0, "unplanned": 1},
@@ -502,7 +502,7 @@ Status mapping: `MATCHED` → ✅ · `DIVERGED` → 🔀 · `MISSING` → ❌ ·
 ### Step 4 — Record per-PR verdict (gates Phase 6)
 
 - **PLAN_MET:** no ❌ on any `ac` or `test` claim.
-- **PLAN_NOT_MET:** at least one ❌ on an `ac` or `test` claim. Attempt ONE fix cycle, respecting role separation: relaunch a **coder agent (`opus`)** in that worktree with the reviewer's `failed_claims[]` and instructions to apply only the missing pieces, commit and push; then relaunch the **reviewer agent (`fable`)** to re-verify **only the failed claims** (not the whole list). If still failing → the PR is **blocked from auto-merge** in Phase 6; leave it open with the report comment as the record and move on.
+- **PLAN_NOT_MET:** at least one ❌ on an `ac` or `test` claim. Attempt ONE fix cycle, respecting role separation: relaunch a **coder agent (`opus`)** in that worktree with the reviewer's `failed_claims[]` and instructions to apply only the missing pieces, commit and push; then relaunch the **reviewer agent (`opus`)** to re-verify **only the failed claims** (not the whole list). If still failing → the PR is **blocked from auto-merge** in Phase 6; leave it open with the report comment as the record and move on.
 
 ```
 Wave 1 Verification Summary:
@@ -524,8 +524,8 @@ Each PR's 🔀 and ➕ items reach the Phase 6 reviewer through `.pair/REPORT.md
 
 There are two review modes. **Full review is the DEFAULT.** Use basic only if `--basic-review` was passed:
 
-- **Default (full review):** Uses the Claude↔Codex review loop — Codex reviews the diff against the requirements AND the plan (four gates + defect checklist), a **reviewer agent (`fable`)** triages the BLOCKER/HIGH findings, a **coder agent (`opus`)** applies the accepted corrections, repeat until Codex approves (max 15 iterations), then the CI gate. Thorough (~5-15 min per PR). Codex receives iteration history so it won't re-raise dismissed issues.
-- **`--basic-review` mode:** A **reviewer agent (`fable`)** reviews the diff — plus `.pair/PLAN.md` and `.pair/REPORT.md` — for breaking changes, regressions, unjustified plan deviations, missing changelog, etc. Fast (~1-2 min per PR). Any fixes it asks for are applied by a coder agent (`opus`). The CI gate still applies before merge.
+- **Default (full review):** Uses the Claude↔Codex review loop — Codex reviews the diff against the requirements AND the plan (four gates + defect checklist), a **reviewer agent (`opus`)** triages the BLOCKER/HIGH findings, a **coder agent (`opus`)** applies the accepted corrections, repeat until Codex approves (max 15 iterations), then the CI gate. Thorough (~5-15 min per PR). Codex receives iteration history so it won't re-raise dismissed issues.
+- **`--basic-review` mode:** A **reviewer agent (`opus`)** reviews the diff — plus `.pair/PLAN.md` and `.pair/REPORT.md` — for breaking changes, regressions, unjustified plan deviations, missing changelog, etc. Fast (~1-2 min per PR). Any fixes it asks for are applied by a coder agent (`opus`). The CI gate still applies before merge.
 
 **Review inputs (both modes):** requirements = issue body + comments + PR body; plan = `<worktree>/.pair/PLAN.md`; report = `<worktree>/.pair/REPORT.md` (fallback: the `## Implementation Report` PR comment); diff = `HEAD` vs `origin/<base>`. If the plan file is missing while the planner ran for that issue, the worktree was removed too early — that is a workflow bug; report it and hold the PR rather than reviewing blind.
 
@@ -568,7 +568,7 @@ for each PR in [#45, #46, #47]:
           - Capture stderr — empty stdout ≠ approval; retry once. Parse ALL agent_message
             events; PARTIAL_REVIEW / NO_REVIEW_OUTPUT follow full-review.md Phase 2 (never approve
             on them; inconclusive → hold the PR)
-          - REVIEWER agent (model: "fable", fallback "opus"): parse the review, triage each
+          - REVIEWER agent (model: "opus"): parse the review, triage each
             BLOCKER/HIGH into ACCEPT (real, must fix), DISMISS (with reason — same-axis
             escalation or out-of-scope smell; NEVER for [AC]/[ARCH]/[SECURITY]), or RECORDED
             (an [ARCH] deviation that breaks no invariant — document it, update .pair/PLAN.md).
@@ -593,11 +593,11 @@ for each PR in [#45, #46, #47]:
           CI_FAILED / CI_MISSING)
 
        NOTE: the loop's fix-commit-push cycle is done by the opus coder; the
-       accept/dismiss judgement is always fable's. After the loop completes, the PR is
+       accept/dismiss judgement is always the reviewer agent's, never the coder's. After the loop completes, the PR is
        either clean (Codex approved AND CI green) or has been iterated to convergence.
 
      If --basic-review mode:
-       Launch a reviewer agent (model: "fable", fallback "opus") running /review-changes,
+       Launch a reviewer agent (model: "opus") running /review-changes,
        with `<worktree>/.pair/PLAN.md` and `<worktree>/.pair/REPORT.md` as extra inputs
        This checks: changelog, debug code, secrets, breaking changes, regressions, and
        whether every 🔀/➕ item in the report is justified against the plan
@@ -929,11 +929,11 @@ Run without --dry-run to process.
 # Trust the report, skip post-hoc verification only
 /drain-issues --no-verify
 
-# Model routing (defaults): plans + reviews on fable (fallback opus), code on opus
+# Model routing (defaults): planner, reviewer, and coder all on opus
 /drain-issues
 
-# Force everything onto opus (e.g. fable is degraded)
-/drain-issues --plan-model=opus --review-model=opus
+# Put plans + reviews on fable instead (e.g. a backlog that needs the heavier model)
+/drain-issues --plan-model=fable --review-model=fable
 
 # Cheaper planning, keep review quality
 /drain-issues --plan-model=sonnet
