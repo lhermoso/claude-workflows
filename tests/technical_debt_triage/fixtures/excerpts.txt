@@ -1,0 +1,18 @@
+The following is the complete supplied material. File tools, Git, shell,
+network and language runtimes are unavailable. Inspect at most two files.
+Do not assume access to imported modules. Do not execute code or create issues.
+
+File: web/submit.ts
+1 import { validateOrder } from './validation';
+2 export function submit(raw: unknown) {
+3   const order = validateOrder(raw);
+4   return order.quantity * order.unitPrice;
+5 }
+
+File: worker/emit.py
+1 import json
+2 def emit(result):
+3     # This command's documented output format is one JSON line on stdout.
+4     print(json.dumps(result))
+
+No other contracts, callers, validation source or tests were supplied.

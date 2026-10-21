@@ -11,6 +11,12 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ### Added
 
+- **Technical Debt Triage skill**: self-contained, read-only debt diagnosis with
+  evidence-backed root-cause groups, separate investigation leads, transparent
+  impact/confidence/effort prioritization, acceptance criteria, false-positive
+  examples and explicit inspection budgets. Includes an allowlisted ZIP builder,
+  synthetic fixtures and structural/fixture tests; model behavior is evaluated
+  separately from deterministic packaging checks.
 - **Codex `gh-workflow-suite`**: added complete `full-review`, `issue-pipeline`,
   and `drain-issues` skill references; a bounded no-shell reviewer gateway;
   strict JSON review schema; and a conservative user-global installer that
@@ -22,6 +28,9 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ### Changed
 
+- **`/scan-debt`**: replaces keyword-based severity and a repository health score
+  with bounded evidence-based triage. The standalone command is generated from
+  the portable skill and embeds its references so copying the command still works.
 - **Default model routing moved from fable to opus** (`/issue-pipeline`, `/drain-issues`, README): planner and reviewer agents now default to the `opus` alias like the coder, so every Claude-side agent runs on the latest Opus. The fable→opus fallback rule is gone (there is nothing to fall back to); a failed `opus` launch is retried once identically and then reported, never downgraded to `sonnet`/`haiku`. `fable` remains an accepted `--plan-model` / `--review-model` override
 - **Model routing rule: always aliases, never pinned ids** (`/issue-pipeline`, `/drain-issues`, README): every `Task` launch and flag default already used `fable`/`opus` aliases, but the prose still named `claude-fable-5` / `claude-opus-5`, which had already drifted (the `fable` alias now resolves to `claude-fable-5-1`). Prose now says alias, and a new routing rule forbids full model ids anywhere in the workflows so the pipeline always runs on the latest model of each family
 - **Code review now receives the plan, not just the diff — the full REQUIREMENTS → PLAN → DIFF → REVIEW → FIXES → CI cycle** (`/full-review`, `/issue-pipeline`, `/drain-issues`):

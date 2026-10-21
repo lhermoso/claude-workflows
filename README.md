@@ -23,7 +23,7 @@ repository.
 | [`/create-issue`](#create-issue) | Create well-structured GitHub issues |
 | [`/review-pr`](#review-pr) | Review a PR for changelog alignment and merge safety |
 | [`/review-changes`](#review-changes) | Meticulous diff review for breaking changes |
-| [`/scan-debt`](#scan-debt) | Scan for tech debt, code smells, and security issues |
+| [`/scan-debt`](#scan-debt) | Evidence-backed debt triage with a bounded, prioritized backlog |
 | [`/batch-issues`](#batch-issues) | Process multiple issues in parallel |
 | [`/drain-issues`](#drain-issues) | Dependency-aware wave processing until backlog is empty |
 | [`/issue-pipeline`](#issue-pipeline) | Full pipeline: create issue → fix → PR → review |
@@ -176,26 +176,32 @@ Meticulous review of recent code changes to catch breaking changes and regressio
 
 ### `/scan-debt`
 
-Scan codebase for technical debt, code smells, and improvement opportunities.
+Turn inspected code into a prioritized technical debt backlog. Search hits are
+candidates; confirmed findings need a traceable contract, mechanism and consequence.
 
 ```bash
-/scan-debt              # scan entire repo
-/scan-debt src/         # scan specific directory
+/scan-debt              # bounded triage starting at repository root
+/scan-debt src/         # focus on a directory
+/scan-debt services/ inspect at most 20 files; focus on error handling
 ```
 
-**What it scans for:**
+**Output:** confirmed groups with evidence, impact/confidence/effort rationale,
+acceptance criteria and proposed regression checks; separate investigation leads;
+dismissed signals and an inspection/coverage ledger. No global health score or
+promise of exhaustive coverage. Logging, large files, TODOs, test filenames and
+suppression comments do not automatically become defects.
 
-| Category | Examples |
-|----------|---------|
-| Debt markers | `TODO`, `FIXME`, `HACK`, `@deprecated` |
-| Type safety | `as any`, `@ts-ignore`, `.unwrap()`, `unsafe` |
-| Debug artifacts | `console.log`, `dbg!`, `print(` |
-| Security | tracked `.env` files, hardcoded secrets, AWS keys (`AKIA`), GitHub tokens |
-| Architecture | files >500 lines, deeply nested directories, magic numbers |
-| Test gaps | source files without corresponding test files, disabled tests |
-| Dependencies | outdated packages, known vulnerabilities |
+Defaults to offline, read-only inspection: up to 40 files, 12 candidate causes,
+five confirmed groups and three leads. These are caps, not quotas. Code execution,
+changes and issue creation require opt-in authorization.
 
-**Output:** Prioritized report (Critical → Low) with actionable recommendations. Optionally creates GitHub issues for significant findings.
+The standalone command remains copyable into `~/.claude/commands/`. A portable
+skill is also available at [`skills/technical-debt-triage`](skills/technical-debt-triage/SKILL.md),
+with [usage instructions](skills/technical-debt-triage/USAGE.md). It needs no
+executable runtime or second model. The canonical skill generates the standalone
+command; run `python3 -B tools/build_triage.py --sync-command` after editing it.
+See [development validation](tests/technical_debt_triage/TESTING.md) for packaging
+checks, synthetic fixtures and behavioral evaluation limits.
 
 ---
 
