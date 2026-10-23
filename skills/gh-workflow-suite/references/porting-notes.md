@@ -11,6 +11,19 @@
 - Subagent and worktree rules
 - Compatibility options
 
+## Availability override
+
+Follow SKILL.md "Provider availability and recovery" before the normal dual-provider
+routing below. `run_review.py --codex-only` executes the same snapshot and schema
+checks, invokes only a fresh read-only Codex reviewer, and returns INCONCLUSIVE
+if Codex cannot conclude. Its `--check` does not require Claude. Do not use an old
+run already routed to Claude: preserve it and document a permitted recovery run.
+This mode selects only the reviewer. Implementation still uses the bounded
+Claude/Grok runner and its launch-only fallback. If neither implementer can
+start, use a fresh Codex implementation subagent; a separate fresh Codex gateway
+process must review those changes (`--writer codex`). Never replay an earlier
+implementation with uncertain effects; follow SKILL.md's inspection/stop rule.
+
 ## Role mapping
 
 | Original concept | Codex-native behavior |

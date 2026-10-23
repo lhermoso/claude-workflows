@@ -11,6 +11,11 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ### Added
 
+- Explicit `--codex-only` review mode, including provider checks and provenance,
+  fail-closed results without Claude fallback, and offline routing tests.
+  Documented review-evidence recovery and reconciled it with the existing
+  launch-only Grok implementation fallback.
+
 - Grok fallback for the bounded implementation runner when Claude cannot start,
   with provider-specific arguments, unchanged result/integrity validation,
   diagnostic logging, and offline mock CLI coverage. Started operations are

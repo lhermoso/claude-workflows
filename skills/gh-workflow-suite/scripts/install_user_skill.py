@@ -27,6 +27,7 @@ REQUIRED_FILES = (
     "scripts/claude_fallback.py",
     "scripts/run_claude_review.py",
     "scripts/run_review.py",
+    "scripts/test_codex_only.py",
 )
 
 
