@@ -1,10 +1,26 @@
 ---
-allowed-tools: Bash(git:*), Bash(gh:*), Bash(grep:*), Bash(find:*), Bash(cat:*), Bash(npm:*), Bash(cargo:*), Bash(pnpm:*), Task
+allowed-tools: Write, Bash(python3:*), Bash(git:*), Bash(gh:*), Bash(grep:*), Bash(find:*), Bash(cat:*), Bash(npm:*), Bash(cargo:*), Bash(pnpm:*), Task
 argument-hint: <issue-description OR issue-number> [--no-plan-review] [--basic-review] [--no-verify] [--plan-model=M] [--code-model=M] [--review-model=M]
 description: Full pipeline: create issue (if needed), plan-review it (one Codex pass), fix it, verify implementation against plan (Implementation Report), create PR, full Claude↔Codex review (Codex gets requirements + plan + report + diff, four gates, BLOCKER/HIGH/MEDIUM/LOW), then CI must be green. Planner, reviewer, and coder all run on the opus alias — always the latest Opus, never a pinned id. ALL quality gates ON by default — use --no-plan-review / --basic-review / --no-verify to opt out.
 ---
 
 # Issue Pipeline - Automated Flow
+
+## Mandatory provider dispatch
+
+Read [skills/gh-workflow-suite/references/legacy-provider-routing.md](skills/gh-workflow-suite/references/legacy-provider-routing.md) before launching any role. Every planner/coder/fixer below
+runs through `skills/gh-workflow-suite/scripts/run_legacy_agent.py`, Claude first
+and Grok only on proven pre-execution unavailability. Native writer Task launches
+and identical-launch retries are replaced by that runner, including repair,
+improvement and CI-fix rounds. All reviewer roles use the existing isolated
+Claude/Codex paths described there; final Codex review stays Codex. Never use the
+writer runner for a reviewer. Preserve explicit `--codex-only` when requested.
+Reviewer labels below always mean `run_review.py --primary claude` with the
+configured review model, canonical schema and frozen SHA evidence, never native
+Task. Report/comment writes belong to the orchestrator. Legacy report JSON is
+rendered from that canonical review after validation, not requested from the
+provider. Final full-review Codex calls keep their existing path.
+
 
 ## Context
 
@@ -52,16 +68,16 @@ Overrides: `--plan-model=M`, `--code-model=M`, `--review-model=M` (`opus\|fable\
 
 Rules:
 
-1. **Every `Task` launch passes an explicit `model`.** Never inherit the session model.
-2. **No silent downgrade:** if a launch with `model: opus` fails because the model is unavailable/invalid/over quota, retry the *identical* launch once; if it fails again, stop and report the failure. Never downgrade a planner or reviewer to a smaller model (`sonnet`/`haiku`).
+1. **Every writer runner launch passes an explicit `--model`.** Never inherit the session model; reviewer models follow the isolated gateway.
+2. **Provider fallback:** use the mandatory dispatch contract above. Claude remains primary; never retry an identical failed launch or downgrade a model. Grok is tried only when non-execution is proven.
 3. **Coders never plan.** The coder receives a finished `.pair/PLAN.md`. If it concludes the plan is wrong, it stops and returns `plan_rejected` with evidence — the planner (opus) revises, then the coder resumes.
 4. **Reviewers never write code.** A reviewer emits verdicts and a precise fix list; a coder applies it.
 5. **Codex is unchanged** — external adversarial reviewer on its own default model. Never pass `--model` / `-c model=...` to Codex.
-6. **Subagents run Codex in the FOREGROUND.** Any agent launched via `Task` (planner, reviewer, coder) must invoke `codex exec` as a **blocking** call and stay in the same turn until it returns. Never start Codex with `run_in_background` and then end the turn waiting for a task notification — **a subagent is not woken by its own background task**, so the turn simply ends and the agent sits idle until the orchestrator notices (observed: ~20 min lost per planner). If something is backgrounded anyway, poll it with `BashOutput` in a loop **within the same turn** until it exits. Only the main pipeline loop may background work and rely on being re-invoked.
+6. **Subagents run Codex in the FOREGROUND.** Any role process (planner, reviewer, coder) must invoke `codex exec` as a **blocking** call and stay in the same turn until it returns. Never start Codex with `run_in_background` and then end the turn waiting for a task notification — **a subagent is not woken by its own background task**, so the turn simply ends and the agent sits idle until the orchestrator notices (observed: ~20 min lost per planner). If something is backgrounded anyway, poll it with `BashOutput` in a loop **within the same turn** until it exits. Only the main pipeline loop may background work and rely on being re-invoked.
 7. **Never invoke `codex exec review` — it DISCARDS findings.** Every Codex call in this pipeline, plan review and code review alike, uses plain `codex exec - -s <mode> --ephemeral --json` with the prompt on stdin — `read-only` for the plan review and the improvement passes, `workspace-write` (with a writable `TMPDIR`, per `full-review.md`) for the code review so Codex can run the test suite. Measured on a real drain (COTIntelligence, 8 branches): on one branch the `review` subcommand returned a clean 249-character review *after 7 genuine file reads*, while the **same prompt** through `codex exec -` found two real defects and returned `VERDICT: CHANGES_REQUESTED`; across all eight branches the subcommand never once emitted the VERDICT line. So it is not only the verdict line that is lost — the findings are. **A zero-finding review from `codex exec review` is not evidence that a branch is clean; it is no evidence at all.** If one is ever produced, discard it and re-run through plain `codex exec`.
 8. **The code reviewer receives THREE inputs, every iteration:** (1) original requirements — issue body + comments + PR description; (2) the implementation plan — `<worktree>/.pair/PLAN.md` plus the Implementation Report the Verification Phase wrote to `<worktree>/.pair/REPORT.md`; (3) the diff (`HEAD` vs `origin/<base>`). `$REVIEW_PROMPT` is **always** the Phase 1 template from `~/.claude/commands/full-review.md`, assembled with those inputs. Never send a bare word (`review`) or a diff-only prompt — a reviewer without the plan cannot check architecture deviations, and a reviewer without the issue cannot check requirements. Severity is `BLOCKER` / `HIGH` / `MEDIUM` / `LOW` with axis tags `[CORRECTNESS]` / `[AC]` / `[ARCH]` / `[SECURITY]` / `[CI]`; only BLOCKER and HIGH block. Every finding carries file, relevant code, why, reproduction scenario, proposed correction; Codex proposes, the reviewer triages, the coder applies. Codex never edits.
 9. **CI is a gate, not a report.** Codex LGTM alone is not approval. After the last review iteration, `/full-review` Phase 3.5 waits for the PR's checks and requires every required status context green on the final SHA. `CI_FAILED` goes back to the coder as a `[BLOCKER][CI]` finding and re-enters the review loop; `CI_MISSING` (a check that never ran — billing, quota, runner, provider) is missing evidence, never a pass: the pipeline reports it and stops. Local test runs, the coder's or Codex's, never substitute. Branch protection is never changed by this pipeline.
-10. **Always aliases, never pinned ids.** Every model reference in this workflow is an alias (`opus`, `fable`, `sonnet`, `haiku`) that Claude Code resolves to the latest model of that family at launch time. Never write a full model id (a `claude-<family>-<version>` string) in a `Task` launch, a flag default, or these docs — a pinned id silently freezes the pipeline on an old model when the family moves. Aliases are also what the `--*-model=M` overrides accept.
+10. **Always aliases, never pinned ids.** Every model reference in this workflow is an alias (`opus`, `fable`, `sonnet`, `haiku`) that Claude Code resolves to the latest model of that family at launch time. Never write a full model id (a `claude-<family>-<version>` string) in a runner launch, a flag default, or these docs — a pinned id silently freezes the pipeline on an old model when the family moves. Aliases are also what the `--*-model=M` overrides accept.
 ---
 
 ## Mode A: Fix Existing Issue
@@ -159,7 +175,7 @@ If Codex is unavailable or returns empty, skip this phase and use the raw issue 
 Launch a dedicated **planner** agent. It investigates and produces a reviewed plan; it writes no production code.
 
 ```
-Use the Task tool with model: "opus" (on failure retry the identical launch once; never downgrade):
+Run `run_legacy_agent.py --role planner --model opus` with the following prompt file:
 
 "Plan the fix for GitHub issue #<number> in this repository. You are the PLANNER — do not implement, do not commit, do not open a PR. Your deliverable is a reviewed plan.
 
@@ -331,7 +347,7 @@ Work autonomously. Make reasonable decisions. Only ask if truly blocked."
 Launch a **coder** agent in the planner's worktree. The plan is the contract.
 
 ```
-Use the Task tool with model: "opus":
+Run `run_legacy_agent.py --role coder --model opus` with the following prompt file:
 
 "Implement GitHub issue #<number> from an already-reviewed plan. You are the CODER — do not re-plan, do not redesign.
 
@@ -377,7 +393,7 @@ Runs after the Implementation Phase, before the Review Phase. Skip only if `--no
 
 The review loop asks "is the code good?". This phase asks a different question: **"is the code what we said we'd build?"** It verifies the implementation claim-by-claim against `.pair/PLAN.md`, then produces an **Implementation Report**: what was implemented as planned, what diverged, what's missing, and what changed without being in the plan.
 
-**Who runs it:** verification is reviewer work, so it runs in **exactly one reviewer agent** (`model: "opus"`). One agent, no fan-out, no per-claim agents, no Workflow. The reviewer posts the report and returns a JSON verdict; it does not edit code.
+**Who runs it:** verification is reviewer work, so it runs in **exactly one reviewer agent** (`model: "opus"`). One agent, no fan-out, no per-claim agents, no Workflow. The isolated gateway returns a canonical review; the orchestrator renders/posts the report and any legacy summary JSON. The reviewer does not edit code or post comments.
 
 **Cost rule: this phase is ONE diff read plus targeted file reads.** Do not re-review the code for quality — that is the Review Phase's job.
 
@@ -397,7 +413,7 @@ Extract one claim per:
 
 ### Step 3 — Verify against the diff (reviewer agent)
 
-1. Read the diff once: `gh pr diff <pr>`. That single read is the evidence base for every claim.
+1. Read the private diff snapshot collected once by the orchestrator with `gh pr diff <pr>` before launching this read-only reviewer. That single read is the evidence base for every claim.
 2. Walk the claim list top to bottom and classify each one:
    - **MATCHED** — implemented as the plan stated
    - **DIVERGED** — implemented, but differently than planned; note exactly how
@@ -451,9 +467,9 @@ There are two review modes. **Full review is the DEFAULT.** Use basic only if `-
 
 ### If `--basic-review` mode:
 
-Run in a reviewer agent (`model: "opus"`):
+Run these criteria through `run_review.py --primary claude --model opus` (or explicit `--codex-only`) using the canonical review schema and the invocation in the shared dispatch contract:
 
-1. Get the full PR diff: `gh pr diff <pr-number>`; read `<worktree>/.pair/PLAN.md` and `<worktree>/.pair/REPORT.md` if they exist
+1. Read the private full PR diff snapshot prepared by the orchestrator with `gh pr diff <pr-number>`; read `<worktree>/.pair/PLAN.md` and `<worktree>/.pair/REPORT.md` if they exist
 2. Check for:
    - Code changes match the issue requirements
    - Code changes follow the plan's Proposed Fix / Side-Effects Trace; every 🔀/➕ item in the report is justified
@@ -582,7 +598,7 @@ If any phase fails:
 **Common failure scenarios:**
 - **Issue creation fails:** Check `gh auth status` and repo permissions
 - **Issue number not parsed:** Extract from `gh issue create` output, which prints the URL
-- **`opus` unavailable / invalid model:** retry the same launch once; if it fails again, report NEEDS ATTENTION and stop. Never downgrade a planner or reviewer to a smaller model (`sonnet`/`haiku`).
+- **Claude unavailable:** use the mandatory provider dispatch contract. Do not retry uncertain effects or downgrade a model; unsupported failures remain NEEDS ATTENTION.
 - **Coder returns `plan_rejected`:** send the reason back to the planner (`opus`), which revises the plan directly, then relaunch the coder. Max 1 round-trip, then report NEEDS ATTENTION.
 - **Subagent fails to create worktree:** Check if directory already exists, or if branch name conflicts
 - **Tests fail:** Report which tests failed and the error output, suggest manual investigation

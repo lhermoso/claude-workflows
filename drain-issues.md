@@ -1,10 +1,26 @@
 ---
-allowed-tools: Bash(git:*), Bash(gh:*), Task
+allowed-tools: Write, Bash(python3:*), Bash(git:*), Bash(gh:*), Task
 argument-hint: [label:filter] [--max-parallel=N] [--dry-run] [--get-all] [--no-plan-review] [--basic-review] [--no-verify] [--plan-model=M] [--code-model=M] [--review-model=M]
 description: Autonomous issue processor - analyzes dependencies, batches independent issues, repeats until done. Planner, reviewer, and coder all run on the opus alias — always the latest Opus, never a pinned id. ALL quality gates ON by default: a single Codex plan review before coding, plan-adherence verification after coding, the Claude↔Codex full-review loop (Codex gets requirements + plan + report + diff, four gates, BLOCKER/HIGH/MEDIUM/LOW), and a CI gate — required checks green on the final SHA — before merge. Opt out with --no-plan-review / --no-verify / --basic-review; the CI gate cannot be opted out.
 ---
 
 # Autonomous Issue Drainer
+
+## Mandatory provider dispatch
+
+Read [skills/gh-workflow-suite/references/legacy-provider-routing.md](skills/gh-workflow-suite/references/legacy-provider-routing.md) before launching any role. Every planner/coder/fixer below
+runs through `skills/gh-workflow-suite/scripts/run_legacy_agent.py`, Claude first
+and Grok only on proven pre-execution unavailability. Native writer Task launches
+and identical-launch retries are replaced by that runner, including repair,
+improvement and CI-fix rounds. All reviewer roles use the existing isolated
+Claude/Codex paths described there; final Codex review stays Codex. Never use the
+writer runner for a reviewer. Preserve explicit `--codex-only` when requested.
+Reviewer labels below always mean `run_review.py --primary claude` with the
+configured review model, canonical schema and frozen SHA evidence, never native
+Task. Report/comment writes belong to the orchestrator. Legacy report JSON is
+rendered from that canonical review after validation, not requested from the
+provider. Final full-review Codex calls keep their existing path.
+
 
 ## Context
 
@@ -50,17 +66,17 @@ The legacy `--plan-review` / `--full-review` flags are accepted but redundant �
 
 Rules:
 
-1. **Every `Task` launch passes an explicit `model`.** Never inherit the session model — the routing above is the contract.
-2. **No silent downgrade:** if a launch with `model: opus` fails because the model is unavailable/invalid/over quota, retry the *identical* launch once; if it fails again, stop and report the failure. Never downgrade a planner or reviewer to a smaller model (`sonnet`/`haiku`): planning and judging stay on opus (or whatever `--plan-model` / `--review-model` names).
+1. **Every writer runner launch passes an explicit `--model`.** Reviewer models follow the isolated gateway; the routing above is the contract.
+2. **Provider fallback:** use the mandatory dispatch contract above. Claude remains primary; never retry an identical failed launch or downgrade a model. Grok is tried only when non-execution is proven.
 3. **Coder agents never plan.** A coder receives a finished `.pair/PLAN.md` and implements it. If the coder believes the plan is wrong, it stops and returns `"status": "plan_rejected"` with the reason — the planner (opus) revises, then the coder resumes. Coders do not silently redesign.
 4. **Reviewers never write code.** A reviewer produces verdicts and a fix list; the fixes are applied by a coder agent (opus).
 5. **Codex is unchanged** — it stays the external adversarial reviewer on its own default model. Never pass `--model` / `-c model=...` to Codex.
-6. **Subagents run Codex in the FOREGROUND.** Any agent launched via `Task` (planner, reviewer, coder) must invoke `codex exec` as a **blocking** call and stay in the same turn until it returns. Never start Codex with `run_in_background` and then end the turn waiting for a task notification — **a subagent is not woken by its own background task**, so the turn simply ends and the agent sits idle until the orchestrator notices (observed: ~20 min lost per planner). If something is backgrounded anyway, poll it with `BashOutput` in a loop **within the same turn** until it exits. Only the main orchestrator loop may background work and rely on being re-invoked.
+6. **Subagents run Codex in the FOREGROUND.** Any role process (planner, reviewer, coder) must invoke `codex exec` as a **blocking** call and stay in the same turn until it returns. Never start Codex with `run_in_background` and then end the turn waiting for a task notification — **a subagent is not woken by its own background task**, so the turn simply ends and the agent sits idle until the orchestrator notices (observed: ~20 min lost per planner). If something is backgrounded anyway, poll it with `BashOutput` in a loop **within the same turn** until it exits. Only the main orchestrator loop may background work and rely on being re-invoked.
 7. The dependency/wave analysis in Phases 2–3 is planning work; when it is non-trivial (>10 issues or ambiguous chains), delegate it to a planner agent (`opus`) instead of doing it in the main loop.
 8. **Never invoke `codex exec review` — it DISCARDS findings.** Every Codex call in this workflow, plan review and code review alike, uses plain `codex exec - -s <mode> --ephemeral --json` with the prompt on stdin — `read-only` for the plan review and the improvement passes, `workspace-write` (with a writable `TMPDIR`, per `full-review.md`) for the code review so Codex can run the test suite. Measured on a real drain (COTIntelligence, 8 branches): on one branch the `review` subcommand returned a clean 249-character review *after 7 genuine file reads*, while the **same prompt** through `codex exec -` found two real defects and returned `VERDICT: CHANGES_REQUESTED`; across all eight branches the subcommand never once emitted the VERDICT line. So it is not only the verdict line that is lost — the findings are. **A zero-finding review from `codex exec review` is not evidence that a branch is clean; it is no evidence at all.** If one is ever produced, discard it and re-run through plain `codex exec`.
 9. **The code reviewer receives THREE inputs, every iteration:** (1) original requirements — issue body + comments + PR description; (2) the implementation plan — `<worktree>/.pair/PLAN.md` plus the Implementation Report Phase 5.5 wrote to `<worktree>/.pair/REPORT.md`; (3) the diff (`HEAD` vs `origin/<base>`). `$REVIEW_PROMPT` is **always** the Phase 1 template from `~/.claude/commands/full-review.md`, assembled with those inputs. Never send a bare word or a diff-only prompt — without the plan the reviewer cannot check architecture deviations, without the issue it cannot check requirements. Severity is `BLOCKER` / `HIGH` / `MEDIUM` / `LOW` with axis tags `[CORRECTNESS]` / `[AC]` / `[ARCH]` / `[SECURITY]` / `[CI]`; only BLOCKER and HIGH block. Every finding carries file, relevant code, why, reproduction scenario, proposed correction; Codex proposes, the reviewer triages, the coder applies. Codex never edits. **This is why worktrees survive until Phase 6 finishes** — `.pair/` lives only there.
 10. **CI is a gate, not a report.** Codex LGTM alone never merges a PR. `/full-review` Phase 3.5 waits for the checks on the final SHA and requires every required status context green. `CI_FAILED` → `[BLOCKER][CI]` finding, coder fixes, Codex re-reviews. `CI_MISSING` (a check that never ran — billing, quota, runner, provider) is missing evidence, never a pass: hold the PR with a comment and move on. Local test runs, the coder's or Codex's, never substitute. This workflow never changes branch protection and never uses `--admin` to bypass a failing or missing check.
-11. **Always aliases, never pinned ids.** Every model reference in this workflow is an alias (`opus`, `fable`, `sonnet`, `haiku`) that Claude Code resolves to the latest model of that family at launch time. Never write a full model id (a `claude-<family>-<version>` string) in a `Task` launch, a flag default, or these docs — a pinned id silently freezes the pipeline on an old model when the family moves. Aliases are also what the `--*-model=M` overrides accept.
+11. **Always aliases, never pinned ids.** Every model reference in this workflow is an alias (`opus`, `fable`, `sonnet`, `haiku`) that Claude Code resolves to the latest model of that family at launch time. Never write a full model id (a `claude-<family>-<version>` string) in a runner launch, a flag default, or these docs — a pinned id silently freezes the pipeline on an old model when the family moves. Aliases are also what the `--*-model=M` overrides accept.
 ---
 
 ## CRITICAL: Context Management
@@ -202,10 +218,10 @@ This marks the issues as in-progress so other contributors (or other `/drain-iss
 
 ### Step 4.1: Launch Planner Agents (model: `opus`)
 
-For each issue in the current wave, launch a **planner** Task agent — parallel, respecting `--max-parallel`. Planners investigate and write the plan; they do **not** implement.
+For each issue in the current wave, launch a **planner** runner — parallel, respecting `--max-parallel`. Planners investigate and write the plan; they do **not** implement.
 
 ```
-Launch N parallel Task agents with model: "opus" (on failure retry the identical launch once; never downgrade):
+Launch N planner runners (`run_legacy_agent.py --role planner --model opus`), with separate prompt/output files:
 
 Each planner receives:
 "Plan the fix for issue #XX. You are the PLANNER — do not implement anything, do not write production code, do not commit. Your deliverable is a reviewed plan.
@@ -358,10 +374,10 @@ After the review is absorbed, the plan is final. Do NOT commit `.pair/` — it i
 
 ### Step 4.2: Launch Coder Agents (model: `opus`)
 
-For each issue whose planner returned `"status": "success"`, launch a **coder** Task agent with `model: "opus"`. Coders run in the planner's worktree and implement the approved plan — nothing more.
+For each issue whose planner returned `"status": "success"`, launch a **coder** runner with `model: "opus"`. Coders run in the planner's worktree and implement the approved plan — nothing more.
 
 ```
-Launch N parallel Task agents with model: "opus" (respecting --max-parallel):
+Launch N coder runners (`run_legacy_agent.py --role coder --model opus`, respecting --max-parallel):
 
 Each coder receives:
 "Implement issue #XX from an already-reviewed plan. You are the CODER — the plan is the contract. Do not re-plan, do not redesign.
@@ -455,7 +471,7 @@ For each successful PR in the wave (from the coder JSON: issue, pr, worktree):
 
 ### Step 2 — Verify each PR in a reviewer agent, one at a time
 
-For each PR in the wave, launch ONE reviewer agent (`model: "opus"`) with the instructions below. Wait for it to return before launching the next PR's reviewer. The agent returns only:
+For each PR in the wave, run ONE `run_review.py --primary claude --model opus` invocation with the criteria below and the canonical review schema (or explicit `--codex-only`). Wait for it before the next PR. The orchestrator translates its canonical review into this summary; do not ask the reviewer to emit this legacy shape:
 
 ```json
 {"pr": 45, "issue": 12, "verdict": "PLAN_MET|PLAN_NOT_MET", "counts": {"matched": 5, "diverged": 1, "missing": 0, "unplanned": 1},
@@ -465,7 +481,7 @@ For each PR in the wave, launch ONE reviewer agent (`model: "opus"`) with the in
 
 Reviewer agent instructions:
 
-1. Read the diff once: `gh pr diff <pr>`. That single read is the evidence base for every claim on that PR.
+1. Read the private diff snapshot collected once by the orchestrator with `gh pr diff <pr>` before launching this read-only reviewer. That single read is the evidence base for every claim on that PR.
 2. Walk the claim list and classify each claim:
    - **MATCHED** — implemented as the plan stated
    - **DIVERGED** — implemented, but differently than planned; note exactly how
@@ -474,13 +490,13 @@ Reviewer agent instructions:
 3. Cite `file:line` evidence. Only open a worktree file when the diff alone can't settle a claim — and check `.pair/CONTEXT.md` first, since the planner's brief already records signatures, call sites, and conventions for the files that matter. When you do open a file, read the specific region, not the whole file.
 4. Before marking a claim DIVERGED or MISSING, re-check the diff for the change under a different name or location. A rename or a move is not a miss.
 5. Reverse-trace in the same pass: note any hunk that maps to no claim — those are the unplanned changes. Collapse mechanical noise (imports, formatting, lockfiles) into one line.
-6. Post the Implementation Report (Step 3) on the PR, then return the JSON verdict. Do NOT fix anything — the reviewer does not write code.
+6. Return the canonical review JSON using the shared dispatch mapping; the orchestrator posts the Implementation Report (Step 3) and derives the legacy verdict. Do NOT fix anything — the reviewer does not write code.
 
 Then move to the next PR. Reviewer agents never run in parallel with each other, and they never spawn sub-agents.
 
 ### Step 3 — Per-PR Implementation Report
 
-The reviewer agent posts one report per PR (`gh pr comment <pr> --body "<report>"`) **and writes the same markdown to `<worktree>/.pair/REPORT.md`** (gitignored, never committed) — Phase 6 passes that file to Codex as INPUT 2 of the review prompt:
+The orchestrator renders the canonical review and posts one report per PR (`gh pr comment <pr> --body "<report>"`) **and writes the same markdown to `<worktree>/.pair/REPORT.md`** (gitignored, never committed) — Phase 6 passes that file to Codex as INPUT 2 of the review prompt:
 
 ```markdown
 ## Implementation Report — PR #<pr> (Issue #<n>)
@@ -597,7 +613,7 @@ for each PR in [#45, #46, #47]:
        either clean (Codex approved AND CI green) or has been iterated to convergence.
 
      If --basic-review mode:
-       Launch a reviewer agent (model: "opus") running /review-changes,
+       Run the /review-changes criteria through `run_review.py --primary claude --model opus`, using the shared dispatch contract and canonical review schema,
        with `<worktree>/.pair/PLAN.md` and `<worktree>/.pair/REPORT.md` as extra inputs
        This checks: changelog, debug code, secrets, breaking changes, regressions, and
        whether every 🔀/➕ item in the report is justified against the plan

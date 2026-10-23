@@ -365,7 +365,9 @@ Claude ↔ Codex review loop. Codex reviews the diff **against the original requ
 
 ```bash
 git clone https://github.com/lhermoso/claude-workflows.git
+mkdir -p ~/.claude/commands
 cp claude-workflows/*.md ~/.claude/commands/
+cp -R claude-workflows/skills ~/.claude/commands/
 ```
 
 ### As project-level commands (available only in a specific project)
@@ -374,6 +376,7 @@ cp claude-workflows/*.md ~/.claude/commands/
 # From your project root
 mkdir -p .claude/commands
 cp path/to/claude-workflows/*.md .claude/commands/
+cp -R path/to/claude-workflows/skills .claude/commands/
 ```
 
 ### Verify installation
@@ -457,6 +460,33 @@ python3 skills/gh-workflow-suite/scripts/test_codex_only.py
 
 This option selects the **reviewer** only. The implementation runner retains
 the Claude-to-Grok fallback described below.
+
+## Legacy commands: Claude → Grok writers
+
+The root `/full-review`, `/issue-pipeline`, and `/drain-issues` commands now
+explicitly dispatch every writer through `run_legacy_agent.py`: full-review's
+fixer; pipeline/drain planners, coders, and all repair/improvement/CI-fix rounds.
+The three command files load the [dispatch contract](skills/gh-workflow-suite/references/legacy-provider-routing.md).
+Install the bundled `skills/` directory alongside the commands; Markdown-only
+copies cannot execute the fallback. For project installs, set
+`CLAUDE_WORKFLOWS_ROOT` to the absolute `.claude/commands` directory.
+
+Claude remains primary with the selected role model. Before submitting task
+input, a constant tool-free availability probe checks Claude; this adds a small
+model call and latency in real use. OS launch failures or recognized structured
+auth/quota/API rejection of that probe can select Grok. The actual task is never
+replayed after a failure, even if the probe previously succeeded: quota can
+change between probe and task. Unknown errors and probe timeouts fail closed.
+The original task prompt reaches Grok only as one literal `-p` argument.
+
+Final review remains Codex. Other legacy reviewer roles use the existing
+isolated Claude-primary/Codex-fallback gateway (or explicit Codex-only), not the
+writer runner. Grok review is unsupported until equivalent plugin/MCP isolation
+is verified. A totally unavailable Claude host cannot launch a slash command;
+another authorized orchestrator must dispatch the runner in that case.
+
+Offline coverage: `python3 -m unittest discover -s tests -v`. Tests use fake
+executables only; no real model calls or repository content are sent out.
 
 ## Grok implementation fallback
 
