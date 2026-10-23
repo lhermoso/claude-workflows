@@ -518,7 +518,9 @@ def main() -> int:
             max_budget_usd=args.max_budget_usd,
         )
         try:
-            stdout, stderr = process.communicate(input=full_prompt, timeout=args.timeout)
+            stdout, stderr = process.communicate(
+                input=full_prompt if provider == "Claude" else None, timeout=args.timeout
+            )
         except subprocess.TimeoutExpired:
             stdout, stderr = review_adapter._terminate_process_group(process)
             _write_bytes(args.raw_output, stdout)

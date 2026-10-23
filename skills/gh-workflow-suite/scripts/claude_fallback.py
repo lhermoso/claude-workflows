@@ -74,6 +74,6 @@ def start_implementer(command, *, prompt: bytes, cwd: Path, grok_bin: str,
     grok_command = _grok_command(
         grok_bin, prompt, schema, tools, context_dirs, max_budget_usd,
     )
-    # communicate(input=...) remains harmless: Grok receives the actual prompt
-    # via -p, while both streams are drained using the same timeout machinery.
+    # Grok receives its prompt only via -p. The caller closes stdin and drains
+    # both output streams using the same timeout machinery as Claude.
     return subprocess.Popen(grok_command, **options), "Grok", reason.encode()
