@@ -433,6 +433,45 @@ Porting notes:
   five-minute budget. The 15-minute high-effort window is reserved for final PR
   review, preventing open-ended repository exploration from stalling planning.
 
+## Grok implementation fallback
+
+The Codex skill's `run_claude_implement.py` keeps Claude as its primary
+implementer. If the OS cannot start Claude (missing executable/interpreter,
+permission denied, or invalid executable format), it tries Grok once using
+`grok -p "prompt here"`. Set `GROK_BIN` or `--grok-bin` to select its executable.
+The full contract and task prompt stay one literal argument; no shell is used.
+
+The adapter checks Grok's local `--help` before sending a task. It builds Grok's
+own tool/permission, JSON schema, context-directory, and plain-output arguments;
+Claude model, effort, session, and safe-mode flags are not forwarded. Grok uses
+its configured model. An explicit Claude budget limit blocks fallback because
+there is no verified Grok equivalent. Large prompts that exceed the OS argument
+limit fail with a setup error instead of being truncated. Grok's exact JSON
+response passes the same validation and Git integrity checks as Claude's result.
+
+A started Claude process is **never retried with Grok**: quota/auth errors,
+nonzero exits (including 126/127), invalid results, and timeouts cannot prove that
+no edits or external actions happened. Inspect the worktree before a new run.
+Missing or incompatible Grok fails closed; its failure or timeout also ends the
+attempt. Existing runner exit codes are preserved, with provider/status details
+in the error log. `--check` can check Grok's local capabilities when Claude is
+absent, without submitting a model request.
+
+Read-only review keeps the existing Claude/Codex gateway and its provenance and
+isolation guarantees. It does not run Grok: Grok's basic `-p` interface does not
+establish an equivalent to Claude's `--safe-mode` isolation from configured
+plugins/MCP. Claude-hosted slash commands likewise require their Claude host;
+this fallback applies to the executable implementation runner.
+
+Offline validation (fake executables only):
+
+```bash
+python3 -m unittest discover -s tests -v
+python3 skills/gh-workflow-suite/scripts/run_claude_implement.py --self-test
+python3 skills/gh-workflow-suite/scripts/run_claude_review.py --self-test
+python3 skills/gh-workflow-suite/scripts/run_review.py --self-test
+```
+
 ## Key design principles
 
 - **Git worktrees for isolation** — `/fix-issue`, `/quick-fix`, `/batch-issues`, and `/drain-issues` create worktrees so you can work on multiple issues in parallel without conflicts

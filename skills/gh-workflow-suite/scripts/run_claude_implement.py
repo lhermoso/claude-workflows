@@ -28,6 +28,7 @@ import tempfile
 from typing import Any
 
 import run_claude_review as review_adapter
+from claude_fallback import start_implementer, _grok_command
 
 
 STATUSES = {"success", "plan_rejected", "failed"}
@@ -282,8 +283,16 @@ def _staged_paths(cwd: Path) -> set[str]:
     return {path for path in raw.split("\0") if path}
 
 
-def _check_claude(binary_name: str) -> int:
-    return review_adapter._check_claude(binary_name)
+def _check_claude(binary_name: str, grok_bin: str = "grok") -> int:
+    if shutil.which(binary_name):
+        return review_adapter._check_claude(binary_name)
+    try:
+        command = _grok_command(grok_bin, b"", {}, DEFAULT_TOOLS, [], None)
+    except OSError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return SETUP_ERROR_EXIT
+    print(json.dumps({"ok": True, "provider": "grok", "binary": command[0]}))
+    return 0
 
 
 def _self_test() -> int:
@@ -403,6 +412,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--tools", default=os.environ.get("CLAUDE_IMPLEMENT_TOOLS", DEFAULT_TOOLS)
     )
     parser.add_argument("--claude-bin", default=os.environ.get("CLAUDE_BIN", "claude"))
+    parser.add_argument("--grok-bin", default=os.environ.get("GROK_BIN", "grok"))
     return parser
 
 
@@ -410,7 +420,7 @@ def main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
     if args.check:
-        return _check_claude(args.claude_bin)
+        return _check_claude(args.claude_bin, args.grok_bin)
     if args.self_test:
         return _self_test()
 
@@ -428,9 +438,11 @@ def main() -> int:
     if missing_args:
         parser.error(f"required arguments are missing: {', '.join(missing_args)}")
 
+    diagnostics = b""
+
     def fail(reason: str, code: int) -> int:
         _write_json(args.output, _failed(reason))
-        _write_bytes(args.error_file, (reason + "\n").encode())
+        _write_bytes(args.error_file, diagnostics + (reason + "\n").encode())
         return code
 
     try:
@@ -460,9 +472,7 @@ def main() -> int:
         if _staged_paths(cwd):
             raise ImplementError("worktree index is not clean; unstage before implementing")
         changes_before = _worktree_changes(cwd)
-        binary = shutil.which(args.claude_bin)
-        if binary is None:
-            raise ImplementError(f"{args.claude_bin} not found on PATH")
+        binary = shutil.which(args.claude_bin) or args.claude_bin
     except (OSError, json.JSONDecodeError, ImplementError) as exc:
         return fail(str(exc), SETUP_ERROR_EXIT)
 
@@ -502,20 +512,17 @@ def main() -> int:
         command.extend(("--add-dir", str(context_dir)))
 
     try:
-        process = subprocess.Popen(
-            command,
-            cwd=cwd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
+        process, provider, diagnostic = start_implementer(
+            command, prompt=full_prompt, cwd=cwd, grok_bin=args.grok_bin,
+            schema=schema, tools=args.tools, context_dirs=context_dirs,
+            max_budget_usd=args.max_budget_usd,
         )
         try:
             stdout, stderr = process.communicate(input=full_prompt, timeout=args.timeout)
         except subprocess.TimeoutExpired:
             stdout, stderr = review_adapter._terminate_process_group(process)
             _write_bytes(args.raw_output, stdout)
-            _write_bytes(args.error_file, stderr)
+            _write_bytes(args.error_file, diagnostic + stderr)
             _write_json(
                 args.output, _failed(f"Implementer timed out after {args.timeout}s")
             )
@@ -523,8 +530,9 @@ def main() -> int:
     except OSError as exc:
         return fail(str(exc), SETUP_ERROR_EXIT)
 
+    diagnostics = diagnostic + stderr + b"\n"
     _write_bytes(args.raw_output, stdout)
-    _write_bytes(args.error_file, stderr)
+    _write_bytes(args.error_file, diagnostic + stderr)
 
     # Integrity: the implementer must not have touched Git history or the index.
     try:
@@ -540,11 +548,17 @@ def main() -> int:
         return fail(str(exc), INVALID_RESULT_EXIT)
 
     if process.returncode != 0:
-        return fail(f"Claude exited with status {process.returncode}", PROCESS_ERROR_EXIT)
+        reason = f"{provider} exited with status {process.returncode}"
+        _write_json(args.output, _failed(reason))
+        _write_bytes(args.error_file, diagnostic + stderr + b"\n" + reason.encode())
+        return PROCESS_ERROR_EXIT
 
     try:
         payload = review_adapter._decode_json_document(stdout)
-        structured = review_adapter._extract_structured_output(payload)
+        structured = (review_adapter._extract_structured_output(payload)
+                      if provider == "Claude" else payload)
+        if not isinstance(structured, dict):
+            raise ImplementError("Grok output must be one JSON object")
         validated = _validate_result(structured)
     except (review_adapter.ReviewError, ImplementError) as exc:
         return fail(f"Implementer output was invalid: {exc}", INVALID_RESULT_EXIT)
