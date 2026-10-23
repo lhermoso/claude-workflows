@@ -24,8 +24,10 @@ REQUIRED_FILES = (
     "references/implement-schema.json",
     "scripts/install_user_skill.py",
     "scripts/run_claude_implement.py",
+    "scripts/claude_fallback.py",
     "scripts/run_claude_review.py",
     "scripts/run_review.py",
+    "scripts/test_codex_only.py",
 )
 
 

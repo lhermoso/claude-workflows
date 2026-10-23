@@ -17,6 +17,16 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
   examples and explicit inspection budgets. Includes an allowlisted ZIP builder,
   synthetic fixtures and structural/fixture tests; model behavior is evaluated
   separately from deterministic packaging checks.
+- Explicit `--codex-only` review mode, including provider checks and provenance,
+  fail-closed results without Claude fallback, and offline routing tests.
+  Documented review-evidence recovery and reconciled it with the existing
+  launch-only Grok implementation fallback.
+
+- Grok fallback for the bounded implementation runner when Claude cannot start,
+  with provider-specific arguments, unchanged result/integrity validation,
+  diagnostic logging, and offline mock CLI coverage. Started operations are
+  never retried; read-only review keeps the existing Claude/Codex gateway.
+
 - **Codex `gh-workflow-suite`**: added complete `full-review`, `issue-pipeline`,
   and `drain-issues` skill references; a bounded no-shell reviewer gateway;
   strict JSON review schema; and a conservative user-global installer that

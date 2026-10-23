@@ -37,6 +37,39 @@ exactly the detailed workflow requested:
 Treat `/full-review`, `/issue-pipeline`, and `/drain-issues` in user text as
 workflow names, not as Codex built-in slash commands.
 
+## Provider availability and recovery
+
+Claude availability is not a prerequisite for completing a review. When Claude
+is unavailable (missing CLI, authentication, quota, or outage), continue with
+`run_review.py --codex-only` and a fresh read-only Codex process. Run
+`run_review.py --check --codex-only`, `run_review.py --self-test`, and
+`python3 scripts/test_codex_only.py`; defer implementer checks
+until implementation is needed. Do not wait for Claude's quota reset.
+
+`--codex-only` selects the reviewer only; it does not disable the implementation
+runner's Claude-to-Grok fallback. For fixes, first use that runner when it can
+start an implementer, following the Grok fallback rules below. If neither
+implementer can start, a fresh Codex implementation subagent may receive the
+accepted fix list in the dedicated worktree. Never replay an implementation
+whose effects are uncertain: inspect the prior result and worktree first; stop
+if external effects cannot be established. The planner still owns Git mutations. Verify HEAD/index stayed unchanged and the declared
+changed files match actual changes; independently test before committing. Use
+another fresh Codex process through the gateway for review, with `--writer codex`.
+Independent sessions remain mandatory; independent vendors are preferred, not
+mandatory. These availability rules override Claude-only role/check wording below
+and in the workflow references.
+
+An input mistake is repairable: validate plan issue, scope, and affected files
+before supplying it. Prefer an applicable issue-specific plan; omit unrelated
+`.pair/PLAN.md` and mark architecture not applicable if no matching plan exists.
+Never invent a retrospective plan. If a review is inconclusive solely because
+of incorrect/missing evidence, correct that evidence once, preserve prior
+artifacts, and launch one documented recovery run with fresh provider state.
+This is not permission to retry unchanged failures or overrule CHANGES_REQUESTED
+or BLOCKED. If Codex remains unavailable or recovery remains inconclusive, stop
+and report the concrete blocker. Never claim that asynchronous work will continue
+unless it was actually scheduled.
+
 ## Preserve role separation
 
 - **Planner = this task.** Root-cause diagnosis, the plan (`plan.md` with the
@@ -117,6 +150,13 @@ workflow names, not as Codex built-in slash commands.
   explicit user authorization. Never infer that authorization from a billing or
   infrastructure failure, and never solicit an implicit waiver.
 
+## Implementation availability
+
+The implementation runner can use Grok when the OS cannot start Claude. See
+[the fallback rules](references/porting-notes.md#grok-fallback-before-implementation-starts).
+It never retries a started implementation. Keep review gates on the existing
+Claude/Codex gateway; the implementation fallback does not waive review checks.
+
 ## Check the runners
 
 Before the first implementation or review gate in a task, run:
@@ -128,8 +168,9 @@ python3 <skill-root>/scripts/run_claude_implement.py --check
 python3 <skill-root>/scripts/run_claude_implement.py --self-test
 ```
 
-If any command fails, report the dependency problem and stop before any
-implementation or review-dependent merge. These checks inspect local CLI
+For normal dual-provider runs, if any command fails, use the availability
+procedure above when Codex remains usable; otherwise stop before implementation
+or any review-dependent merge. These checks inspect local CLI
 compatibility without spending a model call.
 
 ## Invocation examples
