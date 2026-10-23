@@ -6,6 +6,17 @@ description: Nuclear Claude ↔ Codex review loop - Codex reviews the diff again
 
 # Full Review: Nuclear Claude ↔ Codex Review Loop
 
+## Mandatory provider dispatch
+
+Read [skills/gh-workflow-suite/references/legacy-provider-routing.md](skills/gh-workflow-suite/references/legacy-provider-routing.md) before launching any role. Every planner/coder/fixer below
+runs through `skills/gh-workflow-suite/scripts/run_legacy_agent.py`, Claude first
+and Grok only on proven pre-execution unavailability. Native writer Task launches
+and identical-launch retries are replaced by that runner, including repair,
+improvement and CI-fix rounds. All reviewer roles use the existing isolated
+Claude/Codex paths described there; final Codex review stays Codex. Never use the
+writer runner for a reviewer. Preserve explicit `--codex-only` when requested.
+
+
 You are entering an automated **nuclear review-fix loop** for **PR #$ARGUMENTS**.
 
 ## The Cycle
@@ -457,7 +468,13 @@ For each `BLOCKER` and `HIGH` finding, first classify it:
 
 `MEDIUM`/`LOW` findings: do not fix in-loop unless the fix is a one-liner inside a file you are already editing for a blocking finding. Otherwise record as `NOTED`; open a single follow-up issue for the MEDIUMs at the end.
 
-For each issue you decide to fix:
+Send the accepted findings and the following instructions as a private prompt
+to `run_legacy_agent.py --role fixer --model opus` per the mandatory dispatch
+contract. Require JSON with `status` and a summary of changed files/tests. Wait
+for success, inspect the changes, and independently validate before committing.
+The current host must not apply these fixes inline, bypassing the fallback.
+
+For each issue in the fixer prompt:
 
 1. Read the file mentioned in the review — the finding's "Relevant code" block tells you the exact site
 2. Understand the issue Codex described; verify the reproduction scenario is real

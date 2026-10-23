@@ -11,6 +11,14 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ### Added
 
+- Legacy full-review, issue-pipeline and drain-issues writer dispatch through a
+  Claude-primary/Grok-fallback runner, including planners, fixes and improvement
+  rounds. A constant tool-free preflight permits structured auth/quota/API
+  rejection fallback before task submission; started tasks never replay.
+  Legacy reviewer roles retain isolated Claude/Codex review, and explicit
+  Codex-only behavior is preserved. Private per-attempt diagnostics and offline
+  mocks cover the new dispatcher and all three command entrypoints.
+
 - Explicit `--codex-only` review mode, including provider checks and provenance,
   fail-closed results without Claude fallback, and offline routing tests.
   Documented review-evidence recovery and reconciled it with the existing
