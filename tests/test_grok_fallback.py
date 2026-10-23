@@ -75,11 +75,14 @@ print(json.dumps(result))
         path.chmod(0o755)
 
     def invoke(self, *, claude=None, grok=None, env=None, extra=()):
+        # Normal fake processes need startup headroom on a busy developer Mac.
+        # Only explicit timeout scenarios use a short deadline.
+        timeout = '3' if 'timeout' in (env or {}).values() else '10'
         result = subprocess.run([
             sys.executable, str(SCRIPTS / 'run_claude_implement.py'),
             '--prompt', str(self.prompt), '--output', str(self.root / 'result.json'),
             '--error-file', str(self.root / 'error.log'), '--raw-output', str(self.root / 'raw'),
-            '--cwd', str(self.repo), '--expected-head', self.head, '--timeout', '1',
+            '--cwd', str(self.repo), '--expected-head', self.head, '--timeout', timeout,
             '--claude-bin', str(claude or self.claude), '--grok-bin', str(grok or self.grok),
             *extra,
         ], capture_output=True, text=True, env={**os.environ, **(env or {})})
