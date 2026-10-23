@@ -1208,6 +1208,7 @@ def _finish(
         "fallback_attempt_id": provider_state["fallback_attempted_gates"].get(args.gate_id),
         "provider_selected_from_state": selected_from_state,
         "fallback_used": provider.endswith("_fallback"),
+        "codex_only": getattr(args, "codex_only", False),
         "fallback_trigger": fallback_record.get("trigger"),
         "quota_classifier_version": CLASSIFIER_VERSION,
         "quota_classification": fallback_record.get("quota_classification"),
@@ -1241,7 +1242,7 @@ def _inconclusive(args: argparse.Namespace, reason: str) -> dict[str, Any]:
     )
 
 
-def _check(claude_bin: str, codex_bin: str) -> int:
+def _check(claude_bin: str, codex_bin: str, *, codex_only: bool = False) -> int:
     try:
         canonical_schema = json.loads(
             CANONICAL_REVIEW_SCHEMA.read_text(encoding="utf-8")
@@ -1273,13 +1274,16 @@ def _check(claude_bin: str, codex_bin: str) -> int:
         return 2
     schema_details = {"ok": True, "path": str(CANONICAL_REVIEW_SCHEMA)}
 
-    claude_output = io.StringIO()
-    with redirect_stdout(claude_output):
-        claude_status = claude_adapter._check_claude(claude_bin)
-    try:
-        claude_details = json.loads(claude_output.getvalue())
-    except json.JSONDecodeError:
-        claude_details = {"ok": False, "error": "Claude check returned malformed JSON"}
+    claude_status = 0
+    claude_details: dict[str, Any] = {"skipped": True, "reason": "codex-only mode"}
+    if not codex_only:
+        claude_output = io.StringIO()
+        with redirect_stdout(claude_output):
+            claude_status = claude_adapter._check_claude(claude_bin)
+        try:
+            claude_details = json.loads(claude_output.getvalue())
+        except json.JSONDecodeError:
+            claude_details = {"ok": False, "error": "Claude check returned malformed JSON"}
 
     codex_path = shutil.which(codex_bin)
     codex_details: dict[str, Any]
@@ -1597,7 +1601,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run a structured review: primary provider with a sticky fallback."
     )
-    parser.add_argument("--check", action="store_true", help="Check both reviewer CLIs")
+    parser.add_argument("--check", action="store_true", help="Check required reviewer CLIs")
+    parser.add_argument(
+        "--codex-only", action="store_true",
+        help="Use a fresh Codex reviewer without requiring or invoking Claude",
+    )
     parser.add_argument(
         "--self-test", action="store_true", help="Run offline wrapper tests"
     )
@@ -1795,8 +1803,10 @@ def _assert_review_snapshot(
 def main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
+    if args.codex_only:
+        args.primary = "codex"
     if args.check:
-        return _check(args.claude_bin, args.codex_bin)
+        return _check(args.claude_bin, args.codex_bin, codex_only=args.codex_only)
     if args.self_test:
         return _self_test()
     try:
@@ -1818,6 +1828,13 @@ def main() -> int:
     try:
         with _locked_provider_state(args.provider_state) as provider_state:
             selected_from_state = provider_state["routing"][primary] != primary
+            if args.codex_only and selected_from_state:
+                raise WrapperError(
+                    "codex-only mode requires a run not already routed to Claude; "
+                    "preserve the previous run and start a documented recovery run"
+                )
+            if args.codex_only and args.output.exists():
+                raise WrapperError("codex-only gate already has an output; refusing a retry")
             if selected_from_state:
                 classification = (provider_state["fallbacks"][primary] or {}).get(
                     "quota_classification"
@@ -1976,6 +1993,21 @@ def main() -> int:
                         if trigger_kind is None or diagnostic_hash is None:
                             raise WrapperError(
                                 "fallback decision lacked durable provenance"
+                            )
+                        if args.codex_only:
+                            # Claude availability must not gate a Codex-only review.
+                            # Preserve a valid inconclusive result and its explanation.
+                            result = (
+                                review if trigger_kind == "REVIEW_INCONCLUSIVE"
+                                else _inconclusive(
+                                    review_args, f"Codex-only review failed: {trigger_kind}"
+                                )
+                            )
+                            return _finish(
+                                args=review_args, review=result, exit_code=12,
+                                provider=primary, provider_state=provider_state,
+                                attempts=attempts, classification=classification,
+                                selected_from_state=False,
                             )
                         provider_state["routing"][primary] = fallback
                         provider_state["fallbacks"][primary] = {

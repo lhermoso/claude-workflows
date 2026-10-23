@@ -433,6 +433,31 @@ Porting notes:
   five-minute budget. The 15-minute high-effort window is reserved for final PR
   review, preventing open-ended repository exploration from stalling planning.
 
+## Review without Claude
+
+Use `run_review.py --codex-only` to run a fresh read-only Codex review without
+checking or invoking Claude. This explicit flag overrides `--primary` and
+`REVIEW_PRIMARY_PROVIDER` for that invocation; the default two-provider routing
+is unchanged. `--check --codex-only` checks only Codex and the review schema.
+A failed, invalid, or inconclusive Codex attempt stays inconclusive, with no
+Claude fallback. Conclusive verdicts and snapshot validation remain unchanged.
+Metadata records `codex_only: true`.
+
+Use a run not already routed to Claude and a new output path for each logical
+gate. Reusing an existing output is rejected; this guard is not a durable
+exactly-once ledger across renamed/deleted outputs or interrupted processes.
+Preserve prior artifacts and use a documented recovery only for corrected
+review evidence, never to overrule findings or replay uncertain implementation
+effects. The five original Codex-only tests plus additional routing checks run
+without installed model CLIs:
+
+```bash
+python3 skills/gh-workflow-suite/scripts/test_codex_only.py
+```
+
+This option selects the **reviewer** only. The implementation runner retains
+the Claude-to-Grok fallback described below.
+
 ## Grok implementation fallback
 
 The Codex skill's `run_claude_implement.py` keeps Claude as its primary

@@ -74,8 +74,9 @@ operational outcome. A reviewer verdict alone is not a published approval:
    - `pr.json`
    - `issues.md` — every linked issue's body AND comments
    - `plan.md` — the implementation plan, when one exists (`--plan=<path>`,
-     else the run state's plan for this PR, else the worktree's
-     `.pair/PLAN.md`); omit the file when there is none and say so in the prompt
+     else the run state's plan for this PR, else an issue-specific worktree plan, then `.pair/PLAN.md`); validate
+     issue identity and scope before inclusion. Omit an unrelated plan and state
+     that no applicable plan is available; never use a different issue's plan
    - `implementation-report.md` — the adherence gate's report, when one exists
      (`--report=<path>`, else run state, else the latest PR comment starting
      with `## Implementation Report`)
@@ -248,7 +249,8 @@ this head and publication is verified.
 
 ### `BLOCKED` or `INCONCLUSIVE`
 
-Stop immediately. For `BLOCKED`, prepare a follow-up issue/remediation plan but
+For provider unavailability or repairable evidence mistakes, first apply the
+SKILL.md availability/recovery procedure. Otherwise stop. For `BLOCKED`, prepare a follow-up issue/remediation plan but
 create it only when within the user's requested workflow. Never approve.
 
 ### `CHANGES_REQUESTED` on rounds 1-9
@@ -302,8 +304,12 @@ follow-up plan. An edit after round ten would be unreviewed.
 After a valid `APPROVED` review and before publication, wait for the checks on
 the reviewed head to settle (`gh pr checks <pr> --json name,bucket,state,link`,
 polling until no `pending`), then read the required contexts from branch
-protection (a 404 means every reported check counts; zero reported checks is
-`CI_MISSING`):
+protection and repository rulesets. If neither configures required contexts, every applicable
+reported check counts; zero applicable reported checks is `CI_MISSING`. A skipped
+job is non-applicable only when the exact-SHA workflow proves its event condition
+excludes this PR AND it is not required by protection or rulesets. Record that
+exclusion explicitly; never treat it as a pass. A required skipped job or a skip
+caused by infrastructure remains missing evidence:
 
 - Every required context `pass` on this exact head -> continue to publication.
 - Any required context `fail`/`cancel` -> `CI_FAILED`. Pull the failing job log,
