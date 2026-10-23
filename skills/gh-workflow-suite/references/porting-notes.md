@@ -130,6 +130,23 @@ Optional environment variables: `CLAUDE_IMPLEMENT_MODEL` (default `fable`),
 `CLAUDE_IMPLEMENT_EFFORT` (default `high`), `CLAUDE_IMPLEMENT_MAX_BUDGET_USD`,
 `CLAUDE_IMPLEMENT_TOOLS`, `CLAUDE_BIN`.
 
+### Grok fallback before implementation starts
+
+`run_claude_implement.py` tries `GROK_BIN` / `--grok-bin` (default `grok`)
+only when Claude cannot be executed: ENOENT, EACCES, or ENOEXEC. A process that
+has started never triggers this fallback, even for quota, auth, timeout, invalid
+JSON, or exit 127. The implementer may already have performed external actions.
+The Grok CLI must advertise the adapter's tool, permission, schema, plain output,
+subagent-disable, web-disable, and context flags in local `--help`. It receives
+one literal `-p` prompt and uses its own model defaults. Explicit Claude budget
+limits block fallback; they are never silently dropped. The runner retains the
+same result schema, integrity checks, timeout handling, and exit codes, and logs
+the actual provider. `--check` checks Grok when Claude is missing.
+
+The review gateway intentionally keeps its existing Claude/Codex isolation and
+provider ledger: it does not substitute Grok for its read-only Claude process.
+Do not bypass a failed review preflight by running unrestricted `grok -p`.
+
 ## Review provider gateway
 
 For each gate, create fresh, non-overlapping directories. Put only reviewer

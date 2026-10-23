@@ -11,6 +11,11 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ### Added
 
+- Grok fallback for the bounded implementation runner when Claude cannot start,
+  with provider-specific arguments, unchanged result/integrity validation,
+  diagnostic logging, and offline mock CLI coverage. Started operations are
+  never retried; read-only review keeps the existing Claude/Codex gateway.
+
 - **Codex `gh-workflow-suite`**: added complete `full-review`, `issue-pipeline`,
   and `drain-issues` skill references; a bounded no-shell reviewer gateway;
   strict JSON review schema; and a conservative user-global installer that

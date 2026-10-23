@@ -117,6 +117,13 @@ workflow names, not as Codex built-in slash commands.
   explicit user authorization. Never infer that authorization from a billing or
   infrastructure failure, and never solicit an implicit waiver.
 
+## Implementation availability
+
+The implementation runner can use Grok when the OS cannot start Claude. See
+[the fallback rules](references/porting-notes.md#grok-fallback-before-implementation-starts).
+It never retries a started implementation. Keep review gates on the existing
+Claude/Codex gateway; the implementation fallback does not waive review checks.
+
 ## Check the runners
 
 Before the first implementation or review gate in a task, run:
