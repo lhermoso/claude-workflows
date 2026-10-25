@@ -15,8 +15,8 @@ auto-merge after gates pass. Cap normal writer concurrency at three. Honor label
 `--max-parallel=N`, `--dry-run`, `--no-merge`, `--skip-review`, `--basic-review`,
 `--no-plan-review`, `--no-verify`, and `--get-all`.
 
-Roles per issue (Astra / Fable / Astra): a Codex worker plans and
-orchestrates, a fresh Claude Fable process implements through
+Roles per issue (Astra / Opus / Astra): a Codex worker plans and
+orchestrates, a fresh Claude Opus process implements through
 `run_claude_implement.py`, and fresh gateway processes review — Claude-primary
 for plan gates, Codex-primary for adherence and final review.
 

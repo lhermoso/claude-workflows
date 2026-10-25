@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Run Claude Code (Fable) as the bounded implementer of a reviewed plan.
+"""Run Claude Code (Opus) as the bounded implementer of a reviewed plan.
 
-Role split on the Codex side of the suite (Astra / Fable / Astra):
+Role split on the Codex side of the suite (Astra / Opus / Astra):
 
 - the root Codex task plans, orchestrates, verifies, stages, commits, pushes;
 - this script runs a fresh ``claude -p`` process that edits files and runs
@@ -380,7 +380,7 @@ def _self_test() -> int:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run Claude (Fable) as the bounded implementer of a reviewed plan."
+        description="Run Claude (Opus) as the bounded implementer of a reviewed plan."
     )
     parser.add_argument("--check", action="store_true", help="Check CLI compatibility only")
     parser.add_argument("--self-test", action="store_true", help="Run offline validator tests")
@@ -396,7 +396,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--timeout", type=int, default=1800)
     parser.add_argument(
-        "--model", default=os.environ.get("CLAUDE_IMPLEMENT_MODEL", "fable")
+        "--model", default=os.environ.get("CLAUDE_IMPLEMENT_MODEL", "opus")
     )
     parser.add_argument(
         "--effort",

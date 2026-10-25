@@ -801,7 +801,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--expected-merge-base", default="")
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument(
-        "--model", default=os.environ.get("CLAUDE_REVIEW_MODEL", "")
+        "--model", default=os.environ.get("CLAUDE_REVIEW_MODEL", "opus")
     )
     parser.add_argument(
         "--effort",

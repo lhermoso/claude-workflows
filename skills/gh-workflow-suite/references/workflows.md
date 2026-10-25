@@ -5,7 +5,7 @@ Use these compact workflows for suite commands other than `full-review`,
 `porting-notes.md`.
 
 Every review step below means `scripts/run_review.py` with one provider-state
-file for the workflow run, `--primary codex` for anything Fable wrote and
+file for the workflow run, `--primary codex` for anything Opus wrote and
 `--primary claude` for anything Codex wrote; any failed, invalid, or
 inconclusive primary review activates the fresh read-only fallback, which
 remains fail-closed. Every implementation step below means

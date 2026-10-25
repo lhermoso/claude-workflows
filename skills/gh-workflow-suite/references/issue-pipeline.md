@@ -15,10 +15,10 @@ Strip recognized flags before classifying the remaining payload. A remaining
 bare integer is an existing issue; remaining text is a request to create a new
 issue. Do not misclassify `42 --basic-review` as issue text.
 
-Roles (Astra / Fable / Astra): this Codex task plans and orchestrates; a
-fresh Claude Fable process implements through `run_claude_implement.py`; fresh
+Roles (Astra / Opus / Astra): this Codex task plans and orchestrates; a
+fresh Claude Opus process implements through `run_claude_implement.py`; fresh
 gateway processes review — Claude-primary for the plan gates (Codex wrote the
-plan), Codex-primary for adherence, basic, and full review (Fable wrote the
+plan), Codex-primary for adherence, basic, and full review (Opus wrote the
 code).
 
 Default-on gates:
@@ -134,7 +134,7 @@ MEDIUM/LOW notes may proceed and must remain in the state record.
 
 ## Implementation and adherence
 
-1. Implement through the Fable implementer, never in this task. Put the issue
+1. Implement through the Opus implementer, never in this task. Put the issue
    text, `plan.md`, and `context.md` in a private context directory; write an
    implementation prompt that names them and the unresolved plan-review notes;
    run `run_claude_implement.py` as shown in `porting-notes.md` with

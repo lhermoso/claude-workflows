@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run a structured review through a primary provider with a sticky fallback.
 
-Default routing (Astra / Fable / Astra): a fresh read-only Codex process is the
+Default routing (Astra / Opus / Astra): a fresh read-only Codex process is the
 primary reviewer of code written by the Claude implementer; Claude read-only is
 the fallback. Plan gates may select Claude as primary with --primary claude.
 """
@@ -1623,7 +1623,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--expected-base", default="")
     parser.add_argument("--expected-merge-base", default="")
     parser.add_argument("--timeout", type=int, default=300)
-    parser.add_argument("--model", default=os.environ.get("CLAUDE_REVIEW_MODEL", ""))
+    parser.add_argument("--model", default=os.environ.get("CLAUDE_REVIEW_MODEL", "opus"))
     parser.add_argument(
         "--effort",
         choices=("low", "medium", "high", "xhigh", "max"),
