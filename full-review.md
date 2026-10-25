@@ -22,7 +22,7 @@ You are entering an automated **nuclear review-fix loop** for **PR #$ARGUMENTS**
 ## The Cycle
 
 ```
-REQUIREMENTS ──► PLAN (fable) ──► DIFF (opus) ──► REVIEW (Codex) ──► FIXES (opus) ──► TESTS / CI
+REQUIREMENTS ──► PLAN (opus) ──► DIFF (opus) ──► REVIEW (Codex) ──► FIXES (opus) ──► TESTS / CI
 ```
 
 This command owns the last three boxes. The reviewer receives **three inputs** every iteration:
@@ -493,7 +493,7 @@ Fixed issues:
 - [HIGH][ARCH] description...
 - [HIGH][SECURITY] description...
 
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 git push
 ```
 

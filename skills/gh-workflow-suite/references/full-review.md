@@ -14,7 +14,7 @@
 ## Contract and outcomes
 
 Roles: the active Codex task orchestrates, triages, stages, commits, pushes; a
-fresh Claude Fable process (`run_claude_implement.py`) applies every accepted
+fresh Claude Opus process (`run_claude_implement.py`) applies every accepted
 fix; a fresh read-only Codex process (`run_review.py --primary codex`) reviews,
 with Claude read-only as the sticky fallback. Nobody reviews their own writing.
 

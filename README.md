@@ -6,8 +6,8 @@ Drop these into `~/.claude/commands/` and get a complete CI-like pipeline inside
 
 This repo also includes a user-global Codex skill source under
 [`skills/gh-workflow-suite`](skills/gh-workflow-suite) — the same cycle run
-from the Codex side, mirrored: **Codex plans, a fresh Claude Fable process
-implements, a fresh Codex process reviews** (Astra / Fable / Astra), with
+from the Codex side, mirrored: **Codex plans, a fresh Claude Opus process
+implements, a fresh Codex process reviews** (Astra / Opus / Astra), with
 Claude as the sticky review fallback and a CI gate before anything is marked
 ready. Install it with the bundled installer to use the workflows from any
 repository.
@@ -251,11 +251,11 @@ Autonomous issue processor — analyzes dependencies between issues, batches ind
 | `--skip-review` | `false` | Create PRs without the review phase |
 | `--full-review` | `false` | Use Claude↔Codex review loop instead of basic review |
 | `--get-all` | `false` | Process all open issues regardless of assignment. By default, issues already assigned to someone else are skipped |
-| `--plan-model=M` | `opus` | Model for planner agents (`opus\|fable\|sonnet\|haiku`) |
+| `--plan-model=M` | `opus` | Model for planner agents (`opus\|sonnet\|haiku`) |
 | `--code-model=M` | `opus` | Model for coder agents |
 | `--review-model=M` | `opus` | Model for reviewer agents |
 
-**Model routing:** planning (root cause, `.pair/PLAN.md`, the single Codex plan review) and reviewing (plan-adherence verification, Codex finding triage, merge decision) and code (tests, implementation, review fixes, commits, PRs) all run on the **`opus`** alias — always the latest Opus, never a pinned id. Planner and reviewer are never downgraded to a smaller model; use `--plan-model=fable --review-model=fable` to put planning and judging on fable instead. A planner never implements and a reviewer never edits files; fixes always go back through a coder agent.
+**Model routing:** planning (root cause, `.pair/PLAN.md`, the single Codex plan review) and reviewing (plan-adherence verification, Codex finding triage, merge decision) and code (tests, implementation, review fixes, commits, PRs) all run on the **`opus`** alias — always the latest Opus, never a pinned id. Planner and reviewer are never downgraded to a smaller model. A planner never implements and a reviewer never edits files; fixes always go back through a coder agent.
 
 **How it works:**
 1. Fetches all open issues (or filtered subset), skipping issues assigned to others (unless `--get-all`)
@@ -263,7 +263,7 @@ Autonomous issue processor — analyzes dependencies between issues, batches ind
 3. Groups independent issues into waves
 4. Presents wave plan and waits for confirmation
 5. **Assigns itself** to all issues in the wave before starting work (claims them)
-6. Processes each wave: planner agents (fable) write reviewed plans in worktrees → coder agents (opus) implement and open PRs → reviewer agents (fable) verify and triage → merge
+6. Processes each wave: planner agents (opus) write reviewed plans in worktrees → coder agents (opus) implement and open PRs → reviewer agents (opus) verify and triage → merge
 7. Cleans up worktrees after each merge
 8. Moves to next wave until all issues are processed
 9. Final summary with merged PRs, failed items, and cleanup commands
@@ -317,16 +317,16 @@ Full pipeline: create an issue (if needed), fix it, create a PR, and self-review
 | `--code-model=M` | Model for the coder agent (default `opus`) |
 | `--review-model=M` | Model for reviewer agents (default `opus`) |
 
-**Model routing:** planner, reviewer, and coder all run on the **`opus`** alias — always the latest Opus, never a pinned id (`--plan-model=fable --review-model=fable` to move planning and judging to fable). Planner, coder, and reviewer are separate agents — the coder cannot silently redesign the plan (it must return `plan_rejected` instead), and the reviewer cannot edit files.
+**Model routing:** planner, reviewer, and coder all run on the **`opus`** alias — always the latest Opus, never a pinned id. Planner, coder, and reviewer are separate agents — the coder cannot silently redesign the plan (it must return `plan_rejected` instead), and the reviewer cannot edit files.
 
 **How it works:**
 1. **Detects mode:** number → fix existing issue; text → create new issue first
 2. **Creates issue** (if text input): auto-detects type from keywords (bug/feature/enhancement)
 3. **Sharpens the problem statement:** Codex pre-analyzes the issue and produces a precise problem statement (root cause hypothesis, affected files, edge cases, success criteria)
-4. **Planner agent (fable)**: creates worktree → investigates root cause → specifies the failing test → writes `.pair/PLAN.md`
+4. **Planner agent (opus)**: creates worktree → investigates root cause → specifies the failing test → writes `.pair/PLAN.md`
 5. **Plan review** (default; `--no-plan-review` to skip): Codex reviews the plan **once** against the real code — diagnosis and fix side-effects in one pass → the planner absorbs the findings into `.pair/PLAN.md` → hand off. No re-review round
 6. **Coder agent (opus)**: writes the failing test → implements with minimal changes → runs tests + linter → updates changelog → commits → creates PR
-7. **Reviewer agent (fable):** plan-adherence Implementation Report, then basic review (default) or Claude↔Codex loop (`--full-review`) — accepted fixes go back to a coder agent
+7. **Reviewer agent (opus):** plan-adherence Implementation Report, then basic review (default) or Claude↔Codex loop (`--full-review`) — accepted fixes go back to a coder agent
 8. **Improvement passes:** up to 2 Codex-powered quality passes on the finished implementation (better abstractions, naming, edge cases)
 9. **Merges if safe**, or reports what needs attention
 

@@ -9,6 +9,17 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ## [Unreleased]
 
+### Changed
+
+- **Fable removed from every route; everything runs on `opus`.** The Codex-side
+  implementer (`run_claude_implement.py`, `CLAUDE_IMPLEMENT_MODEL`) now defaults
+  to `opus` instead of `fable`, and the Claude review fallback
+  (`run_review.py`, `run_claude_review.py`, `CLAUDE_REVIEW_MODEL`) defaults to
+  `opus` instead of inheriting the CLI default. The suite split is now
+  Astra / Opus / Astra. `fable` is no longer a documented `--plan-model` /
+  `--review-model` override, and stale "planner/reviewer (fable)" prose in the
+  README and `/full-review` diagram now says `opus`.
+
 ### Added
 
 - Legacy full-review, issue-pipeline and drain-issues writer dispatch through a

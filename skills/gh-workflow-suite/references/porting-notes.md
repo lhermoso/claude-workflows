@@ -32,15 +32,15 @@ implementation with uncertain effects; follow SKILL.md's inspection/stop rule.
 | Claude host agent | Root Codex task or bounded Codex worker (planner + orchestrator) |
 | Claude `Task` | Codex subagent with one worktree and one issue |
 | Claude `Workflow` fan-out | Bounded root-owned workers or one review gate |
-| Planner (Claude side: Fable) | The active Codex task — diagnosis, `plan.md`, `context.md`, triage of findings into fix lists |
-| Coder (Claude side: Opus) | Fresh `claude -p` process on Fable via `scripts/run_claude_implement.py`; edits + tests only, never commits |
+| Planner (Claude side: Opus) | The active Codex task — diagnosis, `plan.md`, `context.md`, triage of findings into fix lists |
+| Coder (Claude side: Opus) | Fresh `claude -p` process on Opus via `scripts/run_claude_implement.py`; edits + tests only, never commits |
 | Code reviewer (Claude side: Codex) | Fresh read-only ephemeral `codex exec` process via `run_review.py --primary codex` |
 | Plan reviewer (Claude side: Codex) | Fresh read-only `claude -p` process via `run_review.py --primary claude` |
 | Review fallback | The other provider, sticky per primary for the run |
 | Reviewer-requested edits | Planner triages into a fix list; the implementer applies it; the root task verifies, stages, commits |
 | Plan mode | `update_plan` plus durable run state |
 
-This is the Astra / Fable / Astra split: Codex plans, Claude Fable implements,
+This is the Astra / Opus / Astra split: Codex plans, Claude Opus implements,
 Codex reviews. The active Codex task owns planning, verification, Git, and
 GitHub. It never writes production code (the implementer does, from the plan)
 and never issues a review verdict (the gateway does). Every review gate is a
@@ -100,7 +100,7 @@ result if either differs from the snapshot.
 
 ## Implementer runner
 
-Implementation is a fresh Claude process on Fable, never the active Codex task.
+Implementation is a fresh Claude process on Opus, never the active Codex task.
 Write the task prompt to a private file that names the issue, the plan path,
 the context-brief path, and (on fix rounds) the fix list; put the plan, brief,
 issue text, and fix list in a mode-0700 context directory; then run:
@@ -139,7 +139,7 @@ After `success`: run the broadest practical tests, lint/typecheck, and
 (anything outside it is an unplanned change to record); stage those explicit
 paths; commit without attribution; push.
 
-Optional environment variables: `CLAUDE_IMPLEMENT_MODEL` (default `fable`),
+Optional environment variables: `CLAUDE_IMPLEMENT_MODEL` (default `opus`),
 `CLAUDE_IMPLEMENT_EFFORT` (default `high`), `CLAUDE_IMPLEMENT_MAX_BUDGET_USD`,
 `CLAUDE_IMPLEMENT_TOOLS`, `CLAUDE_BIN`.
 
@@ -206,8 +206,8 @@ Choose primary and budget by gate instead of giving every review the same:
 | Gate | Primary | Effort | Timeout |
 | --- | --- | --- | ---: |
 | Diagnosis or fix-impact plan review (Codex wrote the plan) | `claude` | `medium` | 300s |
-| Plan adherence or basic diff review (Fable wrote the code) | `codex` | `high` | 600s |
-| Final full PR review (Fable wrote the code) | `codex` | `high` | 900s |
+| Plan adherence or basic diff review (Opus wrote the code) | `codex` | `high` | 600s |
+| Final full PR review (Opus wrote the code) | `codex` | `high` | 900s |
 
 `--primary` defaults to `codex` (env `REVIEW_PRIMARY_PROVIDER`); `--writer`
 defaults to `claude` (env `REVIEW_WRITER_PROVIDER`) and only feeds the
@@ -296,8 +296,8 @@ or fallback.
 
 Optional environment variables:
 
-- `CLAUDE_REVIEW_MODEL`: model alias or full model name. Omit to use the user's
-  configured Claude default.
+- `CLAUDE_REVIEW_MODEL`: model alias. Defaults to `opus` (always the latest
+  Opus); override only with another alias.
 - `CLAUDE_REVIEW_EFFORT`: defaults to `medium`. Final full review passes
   `--effort high` explicitly.
 - `CLAUDE_REVIEW_MAX_BUDGET_USD`: optional positive per-call budget cap.

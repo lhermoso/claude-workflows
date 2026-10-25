@@ -97,7 +97,7 @@ print(json.dumps(result))
         call, = self.records()
         self.assertEqual(call['provider'], 'claude')
         self.assertIn('--safe-mode', call['args'])
-        self.assertIn('fable', call['args'])
+        self.assertIn('opus', call['args'])
         self.assertIn(self.prompt.read_text(), call['stdin'])
 
     def test_missing_claude_uses_grok_literal_prompt_and_own_flags(self):

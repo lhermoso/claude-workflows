@@ -1,6 +1,6 @@
 ---
 name: gh-workflow-suite
-description: Run Codex-native GitHub workflows with the Astra / Fable / Astra split - Codex plans and orchestrates, a fresh Claude (Fable) process implements the reviewed plan, and a fresh read-only Codex process reviews the diff against the original requirements and the plan (four gates, BLOCKER/HIGH/MEDIUM/LOW), with Claude as the sticky read-only review fallback and a CI gate before anything is marked ready or merged. Use for full-review, drain-issues, issue-pipeline, iterative PR review/fix loops, dependency-aware backlog draining, issue-to-PR automation, or requests to emulate the corresponding Claude slash commands. Also supports the suite's commit, PR, fix-issue, quick-fix, create-issue, review-pr, review-changes, scan-debt, and batch-issues flows.
+description: Run Codex-native GitHub workflows with the Astra / Opus / Astra split - Codex plans and orchestrates, a fresh Claude (Opus) process implements the reviewed plan, and a fresh read-only Codex process reviews the diff against the original requirements and the plan (four gates, BLOCKER/HIGH/MEDIUM/LOW), with Claude as the sticky read-only review fallback and a CI gate before anything is marked ready or merged. Use for full-review, drain-issues, issue-pipeline, iterative PR review/fix loops, dependency-aware backlog draining, issue-to-PR automation, or requests to emulate the corresponding Claude slash commands. Also supports the suite's commit, PR, fix-issue, quick-fix, create-issue, review-pr, review-changes, scan-debt, and batch-issues flows.
 ---
 
 # GH Workflow Suite
@@ -8,14 +8,14 @@ description: Run Codex-native GitHub workflows with the Astra / Fable / Astra sp
 The cycle this skill runs, and who runs each box:
 
 ```
-REQUIREMENTS -> PLAN (Codex, this task) -> DIFF (Claude Fable, fresh process)
-            -> REVIEW (Codex, fresh read-only process) -> FIXES (Claude Fable)
+REQUIREMENTS -> PLAN (Codex, this task) -> DIFF (Claude Opus, fresh process)
+            -> REVIEW (Codex, fresh read-only process) -> FIXES (Claude Opus)
             -> TESTS / CI (this task verifies locally; GitHub checks gate)
 ```
 
 Use the active Codex task to plan, orchestrate, verify, stage, commit, push, and
 operate GitHub. Never let it write production code and never let it produce a
-review verdict: the implementer is a fresh `claude -p` process on Fable launched
+review verdict: the implementer is a fresh `claude -p` process on Opus launched
 through `scripts/run_claude_implement.py`, and every review gate is a fresh
 process launched through `scripts/run_review.py`. Code review is Codex-primary
 (`--primary codex`, the default) so the reviewer vendor differs from the writer;
@@ -75,7 +75,7 @@ unless it was actually scheduled.
 - **Planner = this task.** Root-cause diagnosis, the plan (`plan.md` with the
   fixed sections), the context brief (`context.md`), fix lists distilled from
   review findings, and every Git/GitHub mutation.
-- **Implementer = Claude Fable, fresh process.** Run it only through
+- **Implementer = Claude Opus, fresh process.** Run it only through
   `scripts/run_claude_implement.py` with the plan and brief as files. It edits
   and runs tests inside one worktree; it never commits, and the runner verifies
   `HEAD` and the index did not move and that its declared `changed_files` match
