@@ -1,3 +1,7 @@
+## Standing user rule: GitHub checks gate merge (2026-10-29)
+
+Replaces the 2026-10-25 local merge gate. For lhermoso/quantty, main is protected (GitHub Pro): all 8 `ci.yml` jobs are required checks and repo auto-merge is on. Merge only when the required checks are green on the final SHA (enable auto-merge rather than waiting by hand). Never use admin/bypass merge and never change protections or workflows to get a merge through. Before pushing, run only fast local checks focused on the changed behavior (the touched vitest files, `npm run -s typecheck` and `typecheck:tests`, `cargo check` or the touched crate's tests). Do NOT run `local_ci.sh`, `cargo test --workspace` or other full-monorepo suites locally before CI: the self-hosted runners share this machine, and the full run happens in Actions anyway. Local runs remain fine for diagnosing a red CI job.
+
 # Runtime and Porting Rules
 
 ## Contents
