@@ -11,6 +11,11 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ### Changed
 
+- **Legacy `drain-issues` / `issue-pipeline` reviews are Codex-primary.** Plan
+  adherence (Implementation Report) and `--basic-review` now run through
+  `run_review.py --primary codex`, so Opus no longer reviews code Opus wrote;
+  `--review-model` (default `opus`) is the read-only Claude fallback. Triage of
+  Codex findings stays `--primary claude`, now labelled "triager".
 - **Fable removed from every route; everything runs on `opus`.** The Codex-side
   implementer (`run_claude_implement.py`, `CLAUDE_IMPLEMENT_MODEL`) now defaults
   to `opus` instead of `fable`, and the Claude review fallback

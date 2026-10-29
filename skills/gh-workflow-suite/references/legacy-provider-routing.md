@@ -75,9 +75,11 @@ Exit codes: 0 success, 10 plan rejected, 11 task failed, 2 setup, 3 process fail
 ## Reviewers: existing isolated Claude/Codex gateway, not Grok
 
 Final full review and the existing Codex plan/improvement calls remain Codex.
-For the other reviewer roles (adherence, basic review, and finding triage), use
-`run_review.py --primary claude` with the configured review model; the existing
-read-only gateway falls back to Codex if Claude cannot conclude. Explicit
+Adherence and basic review judge Claude-written code, so they use
+`run_review.py --primary codex` (reviewer vendor differs from the writer); the
+configured review model (`--model`, default `opus`) is the read-only Claude
+fallback if Codex cannot conclude. Finding triage judges Codex's own findings,
+so it uses `run_review.py --primary claude` and falls back to Codex. Explicit
 `--codex-only` still bypasses Claude. Do not replace either path with a writer
 runner or with unrestricted Grok. The verified Grok interface has no equivalent
 of Claude safe-mode plugin/MCP isolation; Grok review is intentionally unsupported.
@@ -90,7 +92,7 @@ require evidence for each accepted/dismissed finding in the review. Translate
 `APPROVED`, `CHANGES_REQUESTED`, `BLOCKED`, `INCONCLUSIVE` to the flow's decisions;
 only the orchestrator renders/posts the Implementation Report or PR comments.
 Reviewers cannot write reports to the repository, commit, push, or merge.
-This keeps Claude primary for those roles without trusting an unrestricted
+This keeps each gate cross-vendor without trusting an unrestricted
 Grok process as a read-only reviewer. A failed review still blocks progress.
 
 ### Adherence adapter contract
