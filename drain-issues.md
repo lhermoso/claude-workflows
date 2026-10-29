@@ -1,7 +1,7 @@
 ---
 allowed-tools: Write, Bash(python3:*), Bash(git:*), Bash(gh:*), Task
 argument-hint: [label:filter] [--max-parallel=N] [--dry-run] [--get-all] [--no-plan-review] [--basic-review] [--no-verify] [--plan-model=M] [--code-model=M] [--review-model=M]
-description: Autonomous issue processor - analyzes dependencies, batches independent issues, repeats until done. Planner, reviewer, and coder all run on the opus alias — always the latest Opus, never a pinned id. ALL quality gates ON by default: a single Codex plan review before coding, plan-adherence verification after coding, the Claude↔Codex full-review loop (Codex gets requirements + plan + report + diff, four gates, BLOCKER/HIGH/MEDIUM/LOW), and a CI gate — required checks green on the final SHA — before merge. Opt out with --no-plan-review / --no-verify / --basic-review; the CI gate cannot be opted out.
+description: Autonomous issue processor - analyzes dependencies, batches independent issues, repeats until done. Planner, coder, and finding triager run on the opus alias — always the latest Opus, never a pinned id; plan-adherence and basic review are Codex-primary (opus fallback). ALL quality gates ON by default: a single Codex plan review before coding, plan-adherence verification after coding, the Claude↔Codex full-review loop (Codex gets requirements + plan + report + diff, four gates, BLOCKER/HIGH/MEDIUM/LOW), and a CI gate — required checks green on the final SHA — before merge. Opt out with --no-plan-review / --no-verify / --basic-review; the CI gate cannot be opted out.
 ---
 
 # Autonomous Issue Drainer
@@ -15,9 +15,11 @@ and identical-launch retries are replaced by that runner, including repair,
 improvement and CI-fix rounds. All reviewer roles use the existing isolated
 Claude/Codex paths described there; final Codex review stays Codex. Never use the
 writer runner for a reviewer. Preserve explicit `--codex-only` when requested.
-Reviewer labels below always mean `run_review.py --primary claude` with the
-configured review model, canonical schema and frozen SHA evidence, never native
-Task. Report/comment writes belong to the orchestrator. Legacy report JSON is
+Reviewer labels below always mean the isolated `run_review.py` gateway with the
+canonical schema and frozen SHA evidence, never native Task: `--primary codex`
+for plan adherence and basic review (the reviewer vendor differs from the
+Claude writer), `--primary claude` only for triaging Codex findings; the
+configured review model is the Claude fallback. Report/comment writes belong to the orchestrator. Legacy report JSON is
 rendered from that canonical review after validation, not requested from the
 provider. Final full-review Codex calls keep their existing path.
 
@@ -50,7 +52,7 @@ Arguments: **$ARGUMENTS**
 | `--get-all` | false | Process all open issues regardless of who is assigned. Without this flag, issues already assigned to someone else are skipped. |
 | `--plan-model=M` | `opus` | Override the planner model (`opus\|sonnet\|haiku`). |
 | `--code-model=M` | `opus` | Override the coder model. |
-| `--review-model=M` | `opus` | Override the reviewer model. |
+| `--review-model=M` | `opus` | Override the Claude model used for triage and as the read-only fallback of the Codex-primary reviews. |
 
 The legacy `--plan-review` / `--full-review` flags are accepted but redundant — they are now the default behavior. Fastest escape hatch (roughly the old default): `--no-plan-review --no-verify --basic-review`.
 
@@ -61,7 +63,8 @@ The legacy `--plan-review` / `--full-review` flags are accepted but redundant �
 | Role | Covers | Model | Fallback |
 |------|--------|-------|----------|
 | **Planner** | root-cause investigation, writing and revising `.pair/PLAN.md`, running the single Codex plan review and absorbing its findings | `opus` (alias → latest Opus) | — |
-| **Reviewer** | plan-adherence verification + Implementation Report, basic diff review, triaging Codex `BLOCKER`/`HIGH` findings, merge decisions | `opus` (alias → latest Opus) | — |
+| **Reviewer (Codex-primary)** | plan-adherence verification + Implementation Report, basic diff review — Claude wrote the code, so Codex judges it | Codex default model via `run_review.py --primary codex` | `opus` (read-only Claude) |
+| **Triager** | triaging Codex `BLOCKER`/`HIGH` findings, merge decisions | `opus` (alias → latest Opus) via `run_review.py --primary claude` | Codex |
 | **Coder** | failing test, implementation, lint/test runs, CHANGELOG, commits, PR creation, applying fixes the reviewer decided to accept | `opus` (alias → latest Opus) | — |
 
 Rules:
@@ -456,22 +459,22 @@ Skip only if `--no-verify` was passed.
 
 This phase asks a different question than review: not "is the code good?" but **"is the code what the plan said we'd build?"** It runs once per wave, after PRs are created (Phase 5) and BEFORE review/merge (Phase 6).
 
-**Who runs it:** verification is reviewer work, so it runs in a **reviewer agent (`model: "opus"`)** — one agent per PR, launched **sequentially, one at a time**. This is not fan-out: exactly one agent per PR, no per-claim agents, no refuter agents, no Workflow. The main loop only collects each agent's JSON verdict.
+**Who runs it:** verification is reviewer work, so it runs in a **Codex-primary reviewer (`run_review.py --primary codex`, `opus` fallback)** — one agent per PR, launched **sequentially, one at a time**. This is not fan-out: exactly one agent per PR, no per-claim agents, no refuter agents, no Workflow. The main loop only collects each agent's JSON verdict.
 
 **Cost rule: budget ONE `gh pr diff` per PR plus targeted file reads.** Do not re-review code quality — that is Phase 6's job.
 
 **CRITICAL: do not remove any worktree before this phase completes** — verifiers read `.pair/PLAN.md` from the worktrees (gitignored, exists only there).
 
-### Step 1 — Build the contract list (inside the reviewer agent)
+### Step 1 — Build the contract list (inside the Codex-primary reviewer)
 
 For each successful PR in the wave (from the coder JSON: issue, pr, worktree):
 1. Read `<worktree>/.pair/PLAN.md`.
 2. Parse it into discrete claims: Acceptance Criteria checkboxes (type `ac`), Files & Line Numbers entries (`file`), Test Plan items (`test`), Side-Effects Trace invariants (`side-effect`). Assign ids like `ac1`, `f1`, `t1`, `s1`.
 3. **Fallback:** if PLAN.md is missing or its ACs are generic boilerplate, use the issue's own acceptance criteria as the contract and note it in that PR's report header: `> Verified against issue acceptance criteria — no implementation plan existed.`
 
-### Step 2 — Verify each PR in a reviewer agent, one at a time
+### Step 2 — Verify each PR in a Codex-primary reviewer, one at a time
 
-For each PR in the wave, run ONE `run_review.py --primary claude --model opus` invocation with the criteria below and the canonical review schema (or explicit `--codex-only`). Wait for it before the next PR. The orchestrator translates its canonical review into this summary; do not ask the reviewer to emit this legacy shape:
+For each PR in the wave, run ONE `run_review.py --primary codex --model opus` invocation with the criteria below and the canonical review schema (or explicit `--codex-only`). Wait for it before the next PR. The orchestrator translates its canonical review into this summary; do not ask the reviewer to emit this legacy shape:
 
 ```json
 {"pr": 45, "issue": 12, "verdict": "PLAN_MET|PLAN_NOT_MET", "counts": {"matched": 5, "diverged": 1, "missing": 0, "unplanned": 1},
@@ -479,7 +482,7 @@ For each PR in the wave, run ONE `run_review.py --primary claude --model opus` i
  "carry_to_review": ["<diverged/unplanned item worth scrutiny>"]}
 ```
 
-Reviewer agent instructions:
+Reviewer instructions (Codex-primary, `opus` fallback):
 
 1. Read the private diff snapshot collected once by the orchestrator with `gh pr diff <pr>` before launching this read-only reviewer. That single read is the evidence base for every claim on that PR.
 2. Walk the claim list and classify each claim:
@@ -492,7 +495,7 @@ Reviewer agent instructions:
 5. Reverse-trace in the same pass: note any hunk that maps to no claim — those are the unplanned changes. Collapse mechanical noise (imports, formatting, lockfiles) into one line.
 6. Return the canonical review JSON using the shared dispatch mapping; the orchestrator posts the Implementation Report (Step 3) and derives the legacy verdict. Do NOT fix anything — the reviewer does not write code.
 
-Then move to the next PR. Reviewer agents never run in parallel with each other, and they never spawn sub-agents.
+Then move to the next PR. Adherence reviews never run in parallel with each other, and they never spawn sub-agents.
 
 ### Step 3 — Per-PR Implementation Report
 
@@ -518,7 +521,7 @@ Status mapping: `MATCHED` → ✅ · `DIVERGED` → 🔀 · `MISSING` → ❌ ·
 ### Step 4 — Record per-PR verdict (gates Phase 6)
 
 - **PLAN_MET:** no ❌ on any `ac` or `test` claim.
-- **PLAN_NOT_MET:** at least one ❌ on an `ac` or `test` claim. Attempt ONE fix cycle, respecting role separation: relaunch a **coder agent (`opus`)** in that worktree with the reviewer's `failed_claims[]` and instructions to apply only the missing pieces, commit and push; then relaunch the **reviewer agent (`opus`)** to re-verify **only the failed claims** (not the whole list). If still failing → the PR is **blocked from auto-merge** in Phase 6; leave it open with the report comment as the record and move on.
+- **PLAN_NOT_MET:** at least one ❌ on an `ac` or `test` claim. Attempt ONE fix cycle, respecting role separation: relaunch a **coder agent (`opus`)** in that worktree with the reviewer's `failed_claims[]` and instructions to apply only the missing pieces, commit and push; then relaunch the **Codex-primary reviewer** to re-verify **only the failed claims** (not the whole list). If still failing → the PR is **blocked from auto-merge** in Phase 6; leave it open with the report comment as the record and move on.
 
 ```
 Wave 1 Verification Summary:
@@ -540,8 +543,8 @@ Each PR's 🔀 and ➕ items reach the Phase 6 reviewer through `.pair/REPORT.md
 
 There are two review modes. **Full review is the DEFAULT.** Use basic only if `--basic-review` was passed:
 
-- **Default (full review):** Uses the Claude↔Codex review loop — Codex reviews the diff against the requirements AND the plan (four gates + defect checklist), a **reviewer agent (`opus`)** triages the BLOCKER/HIGH findings, a **coder agent (`opus`)** applies the accepted corrections, repeat until Codex approves (max 15 iterations), then the CI gate. Thorough (~5-15 min per PR). Codex receives iteration history so it won't re-raise dismissed issues.
-- **`--basic-review` mode:** A **reviewer agent (`opus`)** reviews the diff — plus `.pair/PLAN.md` and `.pair/REPORT.md` — for breaking changes, regressions, unjustified plan deviations, missing changelog, etc. Fast (~1-2 min per PR). Any fixes it asks for are applied by a coder agent (`opus`). The CI gate still applies before merge.
+- **Default (full review):** Uses the Claude↔Codex review loop — Codex reviews the diff against the requirements AND the plan (four gates + defect checklist), a **triager (`opus`)** triages the BLOCKER/HIGH findings, a **coder agent (`opus`)** applies the accepted corrections, repeat until Codex approves (max 15 iterations), then the CI gate. Thorough (~5-15 min per PR). Codex receives iteration history so it won't re-raise dismissed issues.
+- **`--basic-review` mode:** A **Codex-primary reviewer (`opus` fallback)** reviews the diff — plus `.pair/PLAN.md` and `.pair/REPORT.md` — for breaking changes, regressions, unjustified plan deviations, missing changelog, etc. Fast (~1-2 min per PR). Any fixes it asks for are applied by a coder agent (`opus`). The CI gate still applies before merge.
 
 **Review inputs (both modes):** requirements = issue body + comments + PR body; plan = `<worktree>/.pair/PLAN.md`; report = `<worktree>/.pair/REPORT.md` (fallback: the `## Implementation Report` PR comment); diff = `HEAD` vs `origin/<base>`. If the plan file is missing while the planner ran for that issue, the worktree was removed too early — that is a workflow bug; report it and hold the PR rather than reviewing blind.
 
@@ -584,7 +587,7 @@ for each PR in [#45, #46, #47]:
           - Capture stderr — empty stdout ≠ approval; retry once. Parse ALL agent_message
             events; PARTIAL_REVIEW / NO_REVIEW_OUTPUT follow full-review.md Phase 2 (never approve
             on them; inconclusive → hold the PR)
-          - REVIEWER agent (model: "opus"): parse the review, triage each
+          - TRIAGER (`opus`, `run_review.py --primary claude`): parse the review, triage each
             BLOCKER/HIGH into ACCEPT (real, must fix), DISMISS (with reason — same-axis
             escalation or out-of-scope smell; NEVER for [AC]/[ARCH]/[SECURITY]), or RECORDED
             (an [ARCH] deviation that breaks no invariant — document it, update .pair/PLAN.md).
@@ -609,11 +612,11 @@ for each PR in [#45, #46, #47]:
           CI_FAILED / CI_MISSING)
 
        NOTE: the loop's fix-commit-push cycle is done by the opus coder; the
-       accept/dismiss judgement is always the reviewer agent's, never the coder's. After the loop completes, the PR is
+       accept/dismiss judgement is always the triager's, never the coder's. After the loop completes, the PR is
        either clean (Codex approved AND CI green) or has been iterated to convergence.
 
      If --basic-review mode:
-       Run the /review-changes criteria through `run_review.py --primary claude --model opus`, using the shared dispatch contract and canonical review schema,
+       Run the /review-changes criteria through `run_review.py --primary codex --model opus`, using the shared dispatch contract and canonical review schema,
        with `<worktree>/.pair/PLAN.md` and `<worktree>/.pair/REPORT.md` as extra inputs
        This checks: changelog, debug code, secrets, breaking changes, regressions, and
        whether every 🔀/➕ item in the report is justified against the plan
