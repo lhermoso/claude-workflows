@@ -9,6 +9,19 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ## [Unreleased]
 
+### Fixed
+
+- **Review gates no longer void sound verdicts over SHAs.** The gateway output
+  contract told reviewers to "copy reviewed_head/base/merge_base_sha exactly"
+  but never stated them, so reviewers had to discover them: Codex read the live
+  base ref and drifted whenever the base branch advanced mid-review
+  (`CODEX_REVIEW_INVALID` on clean approvals), and the read-only Claude fallback,
+  denied `.git`, reported zero SHAs and went INCONCLUSIVE (exit 5). Each also
+  flipped sticky routing for the rest of the run. `run_review.py` now writes the
+  frozen SHAs into the contract with an instruction not to derive them from refs.
+  New tests: the provider prompt states all three SHAs, and a base ref advancing
+  after the snapshot keeps the verdict.
+
 ### Changed
 
 - **Legacy `drain-issues` / `issue-pipeline` reviews are Codex-primary.** Plan

@@ -125,6 +125,55 @@ class CodexOnlyTests(unittest.TestCase):
         self.assertEqual(self.invoke(attempt), (12, 1))
         self.assertEqual(json.loads(self.output.read_text())['verdict'], 'INCONCLUSIVE')
 
+    def test_reviewer_prompt_states_the_frozen_shas(self):
+        """A reviewer must not have to read git refs to learn the SHAs it echoes.
+
+        Codex reading a live base ref drifts when the base branch moves mid-review,
+        and the read-only Claude fallback cannot read .git at all; both used to
+        invalidate sound verdicts. The frozen prompt must carry the values.
+        """
+        seen = {}
+        approved = self.review('APPROVED')
+
+        def fake_codex(**kwargs):
+            seen['prompt'] = Path(kwargs['prompt']).read_text()
+            return approved
+
+        with patch.object(sys, 'argv', self.argv), \
+             patch.object(gateway, '_run_codex', side_effect=fake_codex), \
+             patch.object(gateway, '_run_claude', side_effect=AssertionError('Claude invoked')), \
+             patch.object(gateway, '_provider_version', return_value='fixture'), \
+             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(gateway.main(), 0)
+        for label in ('reviewed_head_sha', 'reviewed_base_sha', 'reviewed_merge_base_sha'):
+            self.assertIn(f'{label}: {self.sha}', seen['prompt'])
+        self.assertIn('do not derive them from git refs', seen['prompt'])
+
+    def test_base_branch_moving_after_snapshot_keeps_the_verdict(self):
+        """Advancing the base branch after the snapshot must not void the review."""
+        approved = self.review('APPROVED')
+
+        def codex_while_base_moves(**kwargs):
+            # Another session merges to the base branch: origin/main advances, the
+            # reviewed head (and its worktree) does not.
+            tree = self.git('rev-parse', 'HEAD^{tree}').strip()
+            advanced = subprocess.check_output(
+                ['git', '-C', str(self.repo), '-c', 'user.name=Test',
+                 '-c', 'user.email=test@example.invalid', 'commit-tree', tree,
+                 '-p', self.sha, '-m', 'base advanced mid-review'], text=True).strip()
+            self.git('update-ref', 'refs/remotes/origin/main', advanced)
+            return approved
+
+        with patch.object(sys, 'argv', self.argv), \
+             patch.object(gateway, '_run_codex', side_effect=codex_while_base_moves), \
+             patch.object(gateway, '_run_claude', side_effect=AssertionError('Claude invoked')), \
+             patch.object(gateway, '_provider_version', return_value='fixture'), \
+             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            status = gateway.main()
+        result = json.loads(self.output.read_text())
+        self.assertEqual((status, result['verdict']), (0, 'APPROVED'))
+        self.assertEqual(result['reviewed_base_sha'], self.sha)
+
     def test_run_already_routed_to_claude_is_rejected(self):
         state = gateway._new_provider_state()
         state['routing']['codex'] = 'claude'

@@ -242,7 +242,11 @@ the orchestrator's own test/lint output, and the CI check summary — and the
 
 Every frozen prompt receives a gateway-generated semantic output contract in
 addition to the JSON schema. This contract exposes invariants enforced by the
-validator: the BLOCKER/HIGH/MEDIUM/LOW scale, the mandatory finding fields
+validator: the frozen snapshot SHAs themselves (head, base and merge base,
+stated verbatim with an instruction not to derive them from git refs — Codex
+reading a live base ref drifted whenever the base branch advanced mid-review,
+and the read-only Claude fallback cannot read `.git` at all, so both used to
+void sound verdicts), the BLOCKER/HIGH/MEDIUM/LOW scale, the mandatory finding fields
 (relevant code, why, reproduction, proposed correction), the six-item defect
 checklist, the ARCH-requires-plan rule, and the complete security-category set.
 If the first fallback generation completes but fails schema or semantic

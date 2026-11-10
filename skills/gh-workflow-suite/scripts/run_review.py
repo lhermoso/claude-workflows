@@ -138,12 +138,38 @@ class SnapshotError(WrapperError):
     """Raised when the reviewed repository or frozen inputs are not immutable."""
 
 
-def _review_output_contract() -> str:
+def _snapshot_sha_lines(head_sha: str, base_sha: str, merge_base_sha: str) -> str:
+    """Give the reviewer the frozen SHAs it must echo.
+
+    Without the values a reviewer has to discover them: Codex reads live refs,
+    so a base branch that advances mid-review yields a mismatched
+    reviewed_base_sha, and a read-only Claude reviewer cannot read .git at all
+    and returns INCONCLUSIVE. Both invalidate otherwise sound verdicts.
+    """
+    if not (head_sha and base_sha and merge_base_sha):
+        return (
+            "- Copy reviewed_head_sha, reviewed_base_sha, and reviewed_merge_base_sha exactly."
+        )
+    return (
+        "- This review is bound to a frozen snapshot. Copy these values verbatim into the "
+        "matching fields; do not derive them from git refs, which may have moved since the "
+        "snapshot was taken:\n"
+        f"  reviewed_head_sha: {head_sha.lower()}\n"
+        f"  reviewed_base_sha: {base_sha.lower()}\n"
+        f"  reviewed_merge_base_sha: {merge_base_sha.lower()}\n"
+        "  Review the diff from reviewed_merge_base_sha to reviewed_head_sha. A base branch that "
+        "advanced after the snapshot is not part of this review and is not grounds for INCONCLUSIVE."
+    )
+
+
+def _review_output_contract(
+    head_sha: str = "", base_sha: str = "", merge_base_sha: str = ""
+) -> str:
     security_categories = ", ".join(sorted(claude_adapter.SECURITY_CATEGORIES))
     checklist_items = ", ".join(claude_adapter.DEFECT_CHECKLIST_ITEMS)
     return f"""BEGIN GATEWAY OUTPUT CONTRACT
 The JSON schema describes field shapes. These semantic invariants are also mandatory:
-- Copy reviewed_head_sha, reviewed_base_sha, and reviewed_merge_base_sha exactly.
+{_snapshot_sha_lines(head_sha, base_sha, merge_base_sha)}
 - For APPROVED, CHANGES_REQUESTED, or BLOCKED, acceptance_criteria_sources must be non-empty.
 - If no explicit criterion exists, set a non-empty no_explicit_criteria_reason.
 - Severity is BLOCKER / HIGH / MEDIUM / LOW. Only BLOCKER and HIGH block.
@@ -412,7 +438,11 @@ def _freeze_inputs(args: argparse.Namespace, frozen_root: Path) -> FrozenInputs:
     if context_paths:
         prompt_text += "\n\nFrozen reviewer context directories (read-only):\n"
         prompt_text += "".join(f"- {path}\n" for path in context_paths)
-    prompt_text += f"\n\n{_review_output_contract()}\n"
+    prompt_text += "\n\n" + _review_output_contract(
+        getattr(args, "expected_head", "") or "",
+        getattr(args, "expected_base", "") or "",
+        getattr(args, "expected_merge_base", "") or "",
+    ) + "\n"
 
     frozen_prompt = frozen_root / "prompt.txt"
     frozen_schema = frozen_root / "review-schema.json"
@@ -1554,6 +1584,9 @@ def _self_test() -> int:
             prompt=prompt,
             schema=schema,
             context_dir=[context],
+            expected_head="A" * 40,
+            expected_base="b" * 40,
+            expected_merge_base="c" * 40,
         )
         frozen = _freeze_inputs(frozen_args, frozen_root)
         try:
@@ -1567,6 +1600,20 @@ def _self_test() -> int:
                 raise AssertionError(
                     "frozen prompt omitted the semantic output contract"
                 )
+            for label, value in (
+                ("reviewed_head_sha", "a" * 40),
+                ("reviewed_base_sha", "b" * 40),
+                ("reviewed_merge_base_sha", "c" * 40),
+            ):
+                if f"{label}: {value}" not in rewritten:
+                    raise AssertionError(
+                        f"frozen prompt did not state the frozen {label}"
+                    )
+            if "do not derive them from git refs" not in rewritten:
+                raise AssertionError("frozen prompt did not forbid deriving SHAs from refs")
+            bare = _review_output_contract()
+            if "Copy reviewed_head_sha" not in bare or "reviewed_head_sha: " in bare:
+                raise AssertionError("contract without SHAs lost its generic copy rule")
             repair_path = source_root / "repair-prompt.txt"
             _write_repair_prompt(
                 frozen.prompt,
@@ -1578,6 +1625,7 @@ def _self_test() -> int:
                 "BEGIN STRUCTURED OUTPUT REPAIR" not in repair_text
                 or "security_categories_checked mismatch" not in repair_text
                 or "BEGIN GATEWAY OUTPUT CONTRACT" not in repair_text
+                or f"reviewed_base_sha: {'b' * 40}" not in repair_text
             ):
                 raise AssertionError("Codex repair prompt lost contract or diagnostic")
             if stat.S_IMODE(frozen.prompt.stat().st_mode) != 0o400:
@@ -1593,7 +1641,7 @@ def _self_test() -> int:
             pass
         else:
             raise AssertionError("context fingerprint accepted a symbolic link")
-    print(json.dumps({"ok": True, "tests": 31}))
+    print(json.dumps({"ok": True, "tests": 34}))
     return 0
 
 
