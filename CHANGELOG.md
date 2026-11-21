@@ -11,6 +11,16 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ### Changed
 
+- **`drain-issues` / `issue-pipeline`: Fable plans and reviews alongside Codex,
+  Opus only writes code.** `--plan-model` and `--review-model` now default to
+  `fable` (planner; triager of Codex findings via
+  `run_review.py --primary claude --model fable`; read-only fallback of the
+  Codex-primary plan-adherence and basic reviews). `--code-model` stays `opus`
+  for the coder and every fix/improvement/CI-fix round. `fable` is again a
+  documented override alias. `/full-review` standalone, the gateway default
+  (`CLAUDE_REVIEW_MODEL`), and the Codex-side suite (Astra / Opus / Astra) are
+  unchanged. Supersedes the "everything runs on `opus`" entry below for these
+  two commands.
 - **Legacy `drain-issues` / `issue-pipeline` reviews are Codex-primary.** Plan
   adherence (Implementation Report) and `--basic-review` now run through
   `run_review.py --primary codex`, so Opus no longer reviews code Opus wrote;

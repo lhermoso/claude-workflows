@@ -27,7 +27,7 @@ python3 "$WORKFLOW_ROOT/skills/gh-workflow-suite/scripts/run_legacy_agent.py" \
   --prompt "$PROMPT_FILE" --output "$RESULT_FILE" --timeout 1800
 ```
 
-- `issue-pipeline`: planner (`--plan-model`, default `opus`), coder and every
+- `issue-pipeline`: planner (`--plan-model`, default `fable`), coder and every
   implementation/fix/improvement (`--code-model`, default `opus`).
 - `drain-issues`: same per issue, respecting `--max-parallel`; one writer per
   worktree. Wait for each process and consume its result before advancing.
@@ -77,7 +77,7 @@ Exit codes: 0 success, 10 plan rejected, 11 task failed, 2 setup, 3 process fail
 Final full review and the existing Codex plan/improvement calls remain Codex.
 Adherence and basic review judge Claude-written code, so they use
 `run_review.py --primary codex` (reviewer vendor differs from the writer); the
-configured review model (`--model`, default `opus`) is the read-only Claude
+configured review model (`--model`: gateway default `opus`; `issue-pipeline` and `drain-issues` pass their `--review-model`, default `fable`) is the read-only Claude
 fallback if Codex cannot conclude. Finding triage judges Codex's own findings,
 so it uses `run_review.py --primary claude` and falls back to Codex. Explicit
 `--codex-only` still bypasses Claude. Do not replace either path with a writer
