@@ -85,7 +85,12 @@ runner or with unrestricted Grok. The verified Grok interface has no equivalent
 of Claude safe-mode plugin/MCP isolation; Grok review is intentionally unsupported.
 
 Follow the invocation in `porting-notes.md` (private prompt/evidence/state/output,
-canonical review schema, expected head/base/merge-base, stable gate ID). Put the
+canonical review schema, expected head/base/merge-base, stable gate ID).
+The gateway writes the expected SHAs into the frozen prompt's output contract,
+so the orchestrator does not need to add them to the evidence. A base branch
+that advances after the snapshot no longer invalidates a review; a moved head
+still does. Do not reset sticky provider routing to work around SHA mismatches
+from an older gateway — upgrade instead. Put the
 role-specific criteria and original requirements/plan/diff in that prompt, but
 replace legacy custom verdict JSON with the canonical review schema. For triage,
 require evidence for each accepted/dismissed finding in the review. Translate
