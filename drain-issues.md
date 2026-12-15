@@ -4,6 +4,8 @@ argument-hint: [label:filter] [--max-parallel=N] [--dry-run] [--get-all] [--no-p
 description: Autonomous issue processor - analyzes dependencies, batches independent issues, repeats until done. Planner and finding triager run on the fable alias, the coder on the opus alias — always the latest model of each family, never a pinned id; plan-adherence and basic review are Codex-primary (fable fallback). ALL quality gates ON by default: a single Codex plan review before coding, plan-adherence verification after coding, the Claude↔Codex full-review loop (Codex gets requirements + plan + report + diff, four gates, BLOCKER/HIGH/MEDIUM/LOW), and a CI gate — required checks green on the final SHA — before merge. Opt out with --no-plan-review / --no-verify / --basic-review; the CI gate cannot be opted out.
 ---
 
+> **Scope rule (Léo, 2026-12-15 — overrides everything below):** do strictly what the issue asks. The loop runs unattended (Léo may be asleep): keep fixing, never stop to wait for him, but fix ONLY real production bugs inside the requested scope (BLOCKER/HIGH). Anything that would add guarantees, machinery, hardening, extra tests, or doc/wording refinement is NOTED into one follow-up issue, never implemented in the loop, and never counts as blocking. If a fix would need a design or scope change, do not make it: record it in the PR body under 'Needs Léo' and keep going with the rest. Never re-raise a NOTED item. Tests stay minimal (QA exists); never add CI jobs. Check CI on the first push.
+
 # Autonomous Issue Drainer
 
 ## Mandatory provider dispatch
@@ -46,7 +48,7 @@ Arguments: **$ARGUMENTS**
 | `--no-merge` | false | Review PRs but don't auto-merge |
 | *(CI gate)* | always on | Before any merge, required status checks must be green on the PR's final SHA. `CI_FAILED` → coder fixes and the review loop re-runs; `CI_MISSING` (check never ran — billing, quota, runner) → PR held, never merged. No flag disables this. |
 | `--skip-review` | false | Skip Phase 6 review/merge entirely (PRs left open) |
-| `--basic-review` | false | Use fast basic diff review (~1-2 min per PR) instead of the DEFAULT Claude↔Codex review loop (Codex reviews each PR, Claude fixes issues, repeat until approved, max 15 iterations per PR, ~5-15 min). |
+| `--basic-review` | false | Use fast basic diff review (~1-2 min per PR) instead of the DEFAULT Claude↔Codex review loop (Codex reviews each PR, Claude fixes issues, repeat until approved, max 10 iterations per PR, ~5-15 min). |
 | `--no-plan-review` | false | Skip the DEFAULT single Codex plan review before coding. Claude writes the plan, Codex reviews it once against real code (diagnosis + fix side-effects), Claude absorbs the findings into the plan, then coding starts — no re-review round. Plan + review written to `.pair/` (gitignored, local to the worktree — never committed). |
 | `--no-verify` | false | Skip the DEFAULT Phase 5.5 plan-adherence verification: an inline pass checks each plan claim against the PR diff, reverse-traces unplanned changes, and posts an Implementation Report on each PR. PLAN_NOT_MET PRs are blocked from auto-merge. |
 | `--get-all` | false | Process all open issues regardless of who is assigned. Without this flag, issues already assigned to someone else are skipped. |
@@ -543,7 +545,7 @@ Each PR's 🔀 and ➕ items reach the Phase 6 reviewer through `.pair/REPORT.md
 
 There are two review modes. **Full review is the DEFAULT.** Use basic only if `--basic-review` was passed:
 
-- **Default (full review):** Uses the Claude↔Codex review loop — Codex reviews the diff against the requirements AND the plan (four gates + defect checklist), a **triager (`fable`)** triages the BLOCKER/HIGH findings, a **coder agent (`opus`)** applies the accepted corrections, repeat until Codex approves (max 15 iterations), then the CI gate. Thorough (~5-15 min per PR). Codex receives iteration history so it won't re-raise dismissed issues.
+- **Default (full review):** Uses the Claude↔Codex review loop — Codex reviews the diff against the requirements AND the plan (four gates + defect checklist), a **triager (`fable`)** triages the BLOCKER/HIGH findings, a **coder agent (`opus`)** applies the accepted corrections, repeat until Codex approves (max 10 iterations), then the CI gate. Thorough (~5-15 min per PR). Codex receives iteration history so it won't re-raise dismissed issues.
 - **`--basic-review` mode:** A **Codex-primary reviewer (`fable` fallback)** reviews the diff — plus `.pair/PLAN.md` and `.pair/REPORT.md` — for breaking changes, regressions, unjustified plan deviations, missing changelog, etc. Fast (~1-2 min per PR). Any fixes it asks for are applied by a coder agent (`opus`). The CI gate still applies before merge.
 
 **Review inputs (both modes):** requirements = issue body + comments + PR body; plan = `<worktree>/.pair/PLAN.md`; report = `<worktree>/.pair/REPORT.md` (fallback: the `## Implementation Report` PR comment); diff = `HEAD` vs `origin/<base>`. If the plan file is missing while the planner ran for that issue, the worktree was removed too early — that is a workflow bug; report it and hold the PR rather than reviewing blind.
@@ -603,7 +605,7 @@ for each PR in [#45, #46, #47]:
             If a fix cannot be applied as specified, it returns the reason instead of improvising.
           - Update iteration history with outcomes (FIXED/DISMISSED/RECORDED/NOTED/BLOCKED) plus
             the dismissal reasons
-          - Repeat until Codex returns LGTM with no BLOCKER/HIGH, or 15 iterations
+          - Repeat until Codex returns LGTM with no BLOCKER/HIGH, or 10 iterations
           - CI gate (full-review.md Phase 3.5): wait for the checks on the final SHA.
             CI_GREEN → APPROVED. CI_FAILED → [BLOCKER][CI] finding from the failing job log,
             coder fixes, Codex re-reviews, gate again. CI_MISSING → HELD (Rule 10).

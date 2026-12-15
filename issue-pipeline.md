@@ -1,8 +1,10 @@
 ---
 allowed-tools: Write, Bash(python3:*), Bash(git:*), Bash(gh:*), Bash(grep:*), Bash(find:*), Bash(cat:*), Bash(npm:*), Bash(cargo:*), Bash(pnpm:*), Task
-argument-hint: <issue-description OR issue-number> [--no-plan-review] [--basic-review] [--no-verify] [--plan-model=M] [--code-model=M] [--review-model=M]
+argument-hint: <issue-description OR issue-number> [--improve] [--no-plan-review] [--basic-review] [--no-verify] [--plan-model=M] [--code-model=M] [--review-model=M]
 description: Full pipeline: create issue (if needed), plan-review it (one Codex pass), fix it, verify implementation against plan (Implementation Report), create PR, full Claude↔Codex review (Codex gets requirements + plan + report + diff, four gates, BLOCKER/HIGH/MEDIUM/LOW), then CI must be green. Planner and finding triager run on the fable alias, the coder on the opus alias — always the latest model of each family, never a pinned id; plan-adherence and basic review are Codex-primary (fable fallback). ALL quality gates ON by default — use --no-plan-review / --basic-review / --no-verify to opt out.
 ---
+
+> **Scope rule (Léo, 2026-12-15 — overrides everything below):** do strictly what the issue asks. The loop runs unattended (Léo may be asleep): keep fixing, never stop to wait for him, but fix ONLY real production bugs inside the requested scope (BLOCKER/HIGH). Anything that would add guarantees, machinery, hardening, extra tests, or doc/wording refinement is NOTED into one follow-up issue, never implemented in the loop, and never counts as blocking. If a fix would need a design or scope change, do not make it: record it in the PR body under 'Needs Léo' and keep going with the rest. Never re-raise a NOTED item. Tests stay minimal (QA exists); never add CI jobs. Check CI on the first push.
 
 # Issue Pipeline - Automated Flow
 
@@ -463,7 +465,7 @@ Post it on the PR: `gh pr comment <pr> --body "<report>"` — this is the durabl
 
 There are two review modes. **Full review is the DEFAULT.** Use basic only if `--basic-review` is in `$ARGUMENTS`:
 
-- **Default (full review):** Uses the Claude↔Codex review loop — Codex reviews the diff against the requirements AND the plan (four gates + defect checklist), a **triager (`fable`)** triages the BLOCKER/HIGH findings, a **coder agent (`opus`)** applies the accepted corrections and pushes, repeat until Codex approves (max 15 iterations), then the CI gate. Codex receives iteration history so it won't re-raise dismissed issues. Thorough (~5-15 min).
+- **Default (full review):** Uses the Claude↔Codex review loop — Codex reviews the diff against the requirements AND the plan (four gates + defect checklist), a **triager (`fable`)** triages the BLOCKER/HIGH findings, a **coder agent (`opus`)** applies the accepted corrections and pushes, repeat until Codex approves (max 10 iterations), then the CI gate. Codex receives iteration history so it won't re-raise dismissed issues. Thorough (~5-15 min).
 - **`--basic-review` mode:** A **Codex-primary reviewer (`fable` fallback)** reviews the PR diff for breaking changes, regressions, debug code, secrets, etc. Fast (~1-2 min). Fixes it requires are applied by a coder agent (`opus`). The CI gate still applies.
 
 **Review inputs (both modes):** requirements = `$ISSUE_CONTEXT` + PR body; plan = `<worktree>/.pair/PLAN.md`; report = `<worktree>/.pair/REPORT.md` (or the `## Implementation Report` PR comment if the file is missing); diff = `HEAD` vs `origin/<base>`. The 🔀 diverged and ➕ unplanned items in the report are the first things the reviewer scrutinizes.
@@ -495,7 +497,7 @@ Run `/full-review <pr-number> --plan=<worktree>/.pair/PLAN.md --report=<worktree
 
 1. **Phase 0 — inputs.** Get PR info, checkout the branch, fetch `origin/<base>`, build `PR_CONTEXT_FILE` + `ISSUE_CONTEXT_FILE` (issue body AND comments), build `PLAN_CONTEXT_FILE` from `.pair/PLAN.md` and `REPORT_CONTEXT_FILE` from `.pair/REPORT.md` (fallback: the `## Implementation Report` PR comment). If the plan file is missing while the planner ran, that is a pipeline bug — stop and report it rather than reviewing without the plan.
 2. Initialize `ITERATION_HISTORY = ""`
-3. **Loop (max 15 iterations):**
+3. **Loop (max 10 iterations):**
    a. Assemble `$REVIEW_PROMPT` from the `full-review.md` Phase 1 template — INPUT 1 (requirements), INPUT 2 (plan + report), INPUT 3 (diff instruction), four gates, defect checklist, severity scale, mandatory finding format, and `ITERATION_HISTORY` (iteration N>1 carries the FIXED/DISMISSED/RECORDED outcomes so Codex skips them).
    b. Run Codex with the default model only — write the prompt to a file and pipe it on stdin through the `full-review.md` watchdog runner: `codex exec - -s workspace-write --ephemeral --json` with a writable `TMPDIR` (workspace-write lets Codex run the test suite for the "Missing tests" checklist item; the runner reverts any worktree edit Codex leaves). **Never `codex exec review`** — it discards findings, not just the VERDICT line (Rule 7), so a clean review from it is not evidence of a clean branch. Do NOT pass `--full-auto` or `-a`/`--ask-for-approval` (both are rejected after `exec`; plain `exec` is non-interactive and auto-approves within its sandbox). Do not pass `--model` or `-c model=...`. Capture stderr; empty stdout ≠ approval; retry once.
    c. Parse **all** `agent_message` events (`parse_review`), not just the last — prefer the message carrying `VERDICT:`/the AC matrix; `PARTIAL_REVIEW` / `NO_REVIEW_OUTPUT` follow `full-review.md` Phase 2 (never approve on them).
@@ -507,7 +509,7 @@ Run `/full-review <pr-number> --plan=<worktree>/.pair/PLAN.md --report=<worktree
 4. **CI gate (`full-review.md` Phase 3.5).** Wait for the checks on the final SHA. `CI_GREEN` → **APPROVED**. `CI_FAILED` → pull the failing job log, record a `[BLOCKER][CI]` finding in `ITERATION_HISTORY`, coder fixes, back to step 3 (Codex re-reviews the CI fix), then this gate again. `CI_MISSING` → **not approved**: report the contexts that never ran and stop; do not merge, do not touch branch protection, do not substitute local runs.
 
 Based on the result:
-- If **APPROVED** (Codex LGTM + CI green) → Proceed to improvement passes
+- If **APPROVED** (Codex LGTM + CI green) → done (improvement passes only with `--improve`)
 - If **Max iterations with unresolved BLOCKER/HIGH** → List remaining issues and stop
 - If **BLOCKED** → follow-up issue with remediation plan; report the PR as incomplete and stop
 - If **CI_FAILED / CI_MISSING** → report with the failing/missing contexts and stop
@@ -516,13 +518,13 @@ Based on the result:
 
 ## Improvement Passes (Post-Implementation)
 
-After the review passes (full or basic), run up to **2 improvement passes** on the finished implementation. This is different from the review loop — instead of finding bugs, Codex generates a fresh prompt focused on improving the *quality* of the existing output.
+**OFF by default — run only when the user passes `--improve`.** When enabled, after the review passes (full or basic), run up to **1 improvement pass** on the finished implementation. This is different from the review loop — instead of finding bugs, Codex generates a fresh prompt focused on improving the *quality* of the existing output.
 
 **Why this works:** The review loop catches correctness issues. Improvement passes catch quality issues (better abstractions, clearer naming, edge cases the original prompt didn't anticipate). Empirically: 1-2 passes improves quality; beyond 2 passes, quality degrades.
 
 **Run passes in a fresh context window (new Codex invocation each time):**
 
-For each pass (max 2, stop early if no improvements found):
+For the pass (max 1, only with `--improve`; skip if no improvements found):
 
 ```bash
 PASS_N=$(($PASS_N + 1))  # starts at 1
