@@ -33,7 +33,7 @@ Default-on gates:
 - Full provider-gateway review using `full-review.md` (`--primary codex`).
 - CI gate: required checks green on the final SHA before `READY_FOR_MERGE`.
 
-Honor `--no-plan-review`, `--no-verify`, `--basic-review`, `--no-improve`, and
+Honor `--no-plan-review`, `--no-verify`, `--basic-review`, and
 legacy positive flags as defined in `porting-notes.md`.
 
 This workflow creates or updates a PR but does not merge unless the user
@@ -154,20 +154,17 @@ MEDIUM/LOW notes may proceed and must remain in the state record.
    lint/typecheck, `git diff --check`, and that `changed_files` match the
    worktree and stay within the plan's Files list (record anything outside it
    as an unplanned change). Update the root changelog when appropriate.
-4. Perform up to two targeted quality-improvement passes before final review,
-   unless `--no-improve`, each through the implementer with a fix list. Do not
-   rewrite working code for taste. Retest after any improvement.
-5. Stage exactly the implementer's `changed_files` plus the changelog, commit,
+4. Stage exactly the implementer's `changed_files` plus the changelog, commit,
    push, and create/update a PR linked to the issue. Capture the exact head SHA.
-6. Start CI observation and, unless `--no-verify`, run a fresh adherence gate
+5. Start CI observation and, unless `--no-verify`, run a fresh adherence gate
    through `run_review.py --primary codex` against the frozen SHA. Give the
    reviewer the plan, brief, issue, implementation diff, the implementer's
    `plan_deviations`, and test evidence. Treat missing explicit AC/test claims
    as blockers and record divergences and unplanned changes.
-7. Post a durable Implementation Report on the PR with the exact reviewed SHA
+6. Post a durable Implementation Report on the PR with the exact reviewed SHA
    and save it as `implementation-report.md` in run state — the final review
    receives it as part of its plan input.
-8. If adherence finds a verified blocker, triage it into a fix list, run the
+7. If adherence finds a verified blocker, triage it into a fix list, run the
    implementer, retest, commit, push, and invalidate every gate. Rerun adherence
    against the new SHA. Stop after ten valid adherence reviews and leave the PR
    open if the tenth still fails.

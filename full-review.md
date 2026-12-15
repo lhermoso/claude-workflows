@@ -4,6 +4,8 @@ argument-hint: <pr-number> [--plan=<path/to/PLAN.md>] [--report=<path/to/REPORT.
 description: Nuclear Claude ↔ Codex review loop - Codex reviews the diff against the ORIGINAL REQUIREMENTS and the IMPLEMENTATION PLAN across four gates (correctness, requirements, architecture, security) plus an explicit defect checklist; Claude fixes, repeat until approved; then CI must be green before the PR counts as approved
 ---
 
+> **Scope rule (Léo, 2026-12-15 — overrides everything below):** do strictly what the issue asks. The loop runs unattended (Léo may be asleep): keep fixing, never stop to wait for him, but fix ONLY real production bugs inside the requested scope (BLOCKER/HIGH). Anything that would add guarantees, machinery, hardening, extra tests, or doc/wording refinement is NOTED into one follow-up issue, never implemented in the loop, and never counts as blocking. If a fix would need a design or scope change, do not make it: record it in the PR body under 'Needs Léo' and keep going with the rest. Never re-raise a NOTED item. Tests stay minimal (QA exists); never add CI jobs. Check CI on the first push.
+
 # Full Review: Nuclear Claude ↔ Codex Review Loop
 
 ## Mandatory provider dispatch
@@ -11,8 +13,8 @@ description: Nuclear Claude ↔ Codex review loop - Codex reviews the diff again
 Read [skills/gh-workflow-suite/references/legacy-provider-routing.md](skills/gh-workflow-suite/references/legacy-provider-routing.md) before launching any role. Every planner/coder/fixer below
 runs through `skills/gh-workflow-suite/scripts/run_legacy_agent.py`, Claude first
 and Grok only on proven pre-execution unavailability. Native writer Task launches
-and identical-launch retries are replaced by that runner, including repair,
-improvement and CI-fix rounds. All reviewer roles use the existing isolated
+and identical-launch retries are replaced by that runner, including repair
+and CI-fix rounds. All reviewer roles use the existing isolated
 Claude/Codex paths described there; final Codex review stays Codex. Never use the
 writer runner for a reviewer. Preserve explicit `--codex-only` when requested.
 
@@ -53,7 +55,7 @@ Findings carry an axis tag: `[CORRECTNESS]`, `[AC]`, `[ARCH]`, `[SECURITY]`, `[C
 
 ## Rules
 
-- **MAX_ITERATIONS = 6** — stop after 6 rounds regardless. If unresolved after 6, remaining items go to a follow-up PR; do not keep looping.
+- **MAX_ITERATIONS = 10** — stop after 10 rounds regardless. If unresolved after 10, remaining items go to a follow-up PR; do not keep looping.
 - Each iteration: Codex reviews → if changes requested → you fix & push → Codex reviews again. **Codex never edits code** — it reads, reproduces, and reports. Corrections are proposed in the finding and applied by the coder.
 - **Default scope:** prefer fixes limited to files already changed by the PR. Do NOT request or perform unrelated refactors or broad architectural cleanup.
 - After fixing, commit and push to the PR branch (do NOT create a new PR).

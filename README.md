@@ -327,8 +327,7 @@ Full pipeline: create an issue (if needed), fix it, create a PR, and self-review
 5. **Plan review** (default; `--no-plan-review` to skip): Codex reviews the plan **once** against the real code — diagnosis and fix side-effects in one pass → the planner absorbs the findings into `.pair/PLAN.md` → hand off. No re-review round
 6. **Coder agent (opus)**: writes the failing test → implements with minimal changes → runs tests + linter → updates changelog → commits → creates PR
 7. **Reviewer (Codex-primary, fable triage/fallback):** plan-adherence Implementation Report, then basic review (default) or Claude↔Codex loop (`--full-review`) — accepted fixes go back to a coder agent
-8. **Improvement passes:** up to 2 Codex-powered quality passes on the finished implementation (better abstractions, naming, edge cases)
-9. **Merges if safe**, or reports what needs attention
+8. **Merges if safe**, or reports what needs attention
 
 ---
 

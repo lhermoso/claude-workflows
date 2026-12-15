@@ -398,7 +398,7 @@ and full provider-gateway review are on by default.
   structured, fallback-aware, and fail-closed.
 - `--skip-review`: leave PRs open without a review gate; never auto-merge them.
 - `--no-merge`: create and review PRs but do not merge.
-- `--no-improve`: skip targeted pre-final-review improvement passes.
+- `--no-improve`: accepted for compatibility and ignored; improvement passes were removed (2026-12-15).
 - `--dry-run`: perform no assignment, worktree, branch, issue, PR, or merge
   mutation.
 - `--get-all`: include issues assigned to other users.
