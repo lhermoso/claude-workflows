@@ -259,6 +259,8 @@ create it only when within the user's requested workflow. Never approve.
 
 ### `CHANGES_REQUESTED` on rounds 1-9
 
+Scope rule (SKILL.md): only real production bugs inside the requested scope are blocking; everything else is NOTED for the follow-up issue and never fixed in the loop.
+
 Triage (you, the orchestrator — no editing): independently verify every
 BLOCKER/HIGH against the code, confirm its reproduction is real, and classify:
 

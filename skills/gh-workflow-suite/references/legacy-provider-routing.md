@@ -2,7 +2,7 @@
 
 This is the executable dispatch contract for the root `full-review.md`,
 `issue-pipeline.md`, and `drain-issues.md`. Apply it to initial launches AND all
-fix, plan-rejection, verification-fix, improvement, and CI-fix rounds. A role name
+fix, plan-rejection, verification-fix, and CI-fix rounds. A role name
 such as "coder agent (opus)" names a prompt and model, not a native Task launch.
 Do not launch a native Task first and then replay its work through this runner.
 
@@ -28,7 +28,7 @@ python3 "$WORKFLOW_ROOT/skills/gh-workflow-suite/scripts/run_legacy_agent.py" \
 ```
 
 - `issue-pipeline`: planner (`--plan-model`, default `fable`), coder and every
-  implementation/fix/improvement (`--code-model`, default `opus`).
+  implementation/fix (`--code-model`, default `opus`).
 - `drain-issues`: same per issue, respecting `--max-parallel`; one writer per
   worktree. Wait for each process and consume its result before advancing.
 - `full-review`: Phase 3 accepted fix list goes to `--role fixer --model opus`;
@@ -74,7 +74,7 @@ Exit codes: 0 success, 10 plan rejected, 11 task failed, 2 setup, 3 process fail
 
 ## Reviewers: existing isolated Claude/Codex gateway, not Grok
 
-Final full review and the existing Codex plan/improvement calls remain Codex.
+Final full review and the existing Codex plan calls remain Codex.
 Adherence and basic review judge Claude-written code, so they use
 `run_review.py --primary codex` (reviewer vendor differs from the writer); the
 configured review model (`--model`: gateway default `opus`; `issue-pipeline` and `drain-issues` pass their `--review-model`, default `fable`) is the read-only Claude
