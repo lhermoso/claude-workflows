@@ -13,8 +13,8 @@ description: Nuclear Claude ↔ Codex review loop - Codex reviews the diff again
 Read [skills/gh-workflow-suite/references/legacy-provider-routing.md](skills/gh-workflow-suite/references/legacy-provider-routing.md) before launching any role. Every planner/coder/fixer below
 runs through `skills/gh-workflow-suite/scripts/run_legacy_agent.py`, Claude first
 and Grok only on proven pre-execution unavailability. Native writer Task launches
-and identical-launch retries are replaced by that runner, including repair,
-improvement and CI-fix rounds. All reviewer roles use the existing isolated
+and identical-launch retries are replaced by that runner, including repair
+and CI-fix rounds. All reviewer roles use the existing isolated
 Claude/Codex paths described there; final Codex review stays Codex. Never use the
 writer runner for a reviewer. Preserve explicit `--codex-only` when requested.
 
