@@ -27,6 +27,20 @@ python3 "$WORKFLOW_ROOT/skills/gh-workflow-suite/scripts/run_legacy_agent.py" \
   --prompt "$PROMPT_FILE" --output "$RESULT_FILE" --timeout 1800
 ```
 
+Effort is always explicit. The runner defaults to `high` for the planner and
+`medium` for the coder and fixer, and passes that level to Claude with
+`--effort`, so the default of whichever model the alias resolves to never
+decides it. Add `--effort <level>` to the call when the command was given
+`--plan-effort` or `--code-effort`.
+
+The writer loads the target repository's own configuration: `CLAUDE.md`, hooks
+and settings apply to planner, coder and fixer exactly as they do in an
+interactive session. A repository's mandatory gates and guard hooks live there,
+so a writer must not run without them. MCP servers are not started
+(`--strict-mcp-config`); the writer tool list could not call them anyway. For a
+repository whose configuration is not trusted, add `--isolated`: the task then
+runs with `--safe-mode` and the prompt must carry every rule the writer needs.
+
 - `issue-pipeline`: planner (`--plan-model`, default `fable`), coder and every
   implementation/fix (`--code-model`, default `opus`).
 - `drain-issues`: same per issue, respecting `--max-parallel`; one writer per
@@ -37,13 +51,14 @@ python3 "$WORKFLOW_ROOT/skills/gh-workflow-suite/scripts/run_legacy_agent.py" \
 
 Claude keeps the role's requested model and receives the prompt on stdin. Grok
 receives one literal `-p` argument and its own supported flags; no Claude model
-alias/effort/session flags are forwarded. Grok uses its configured model. Planner
+alias/effort/session flags are forwarded. Grok uses its configured model and
+does not read the repository's Claude configuration. Planner
 and coder prompts retain their existing authority (including commits/PR creation
 where expressly instructed); this runner does not silently grant more authority.
 It is separate from the Codex skill's bounded, never-commit implementer runner.
 
 Before sending the task, the runner makes one constant availability probe to
-Claude using `--safe-mode --tools "" --permission-mode dontAsk` and no session
+Claude using `--safe-mode --tools "" --effort low --permission-mode dontAsk` and no session
 persistence in an empty temporary directory. Its explicit input contains no issue,
 source code, or role instructions. It
 may incur a small model charge in real use; offline tests always mock it. Only

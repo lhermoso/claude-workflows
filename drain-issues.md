@@ -1,10 +1,10 @@
 ---
 allowed-tools: Write, Bash(python3:*), Bash(git:*), Bash(gh:*), Task
-argument-hint: [label:filter] [--max-parallel=N] [--dry-run] [--get-all] [--no-plan-review] [--basic-review] [--no-verify] [--plan-model=M] [--code-model=M] [--review-model=M]
+argument-hint: [label:filter] [--max-parallel=N] [--dry-run] [--confirm] [--get-all] [--no-plan-review] [--basic-review] [--no-verify] [--gate=github|local] [--plan-model=M] [--code-model=M] [--review-model=M] [--plan-effort=E] [--code-effort=E]
 description: Autonomous issue processor - analyzes dependencies, batches independent issues, repeats until done. Planner and finding triager run on the fable alias, the coder on the opus alias — always the latest model of each family, never a pinned id; plan-adherence and basic review are Codex-primary (fable fallback). ALL quality gates ON by default: a single Codex plan review before coding, plan-adherence verification after coding, the Claude↔Codex full-review loop (Codex gets requirements + plan + report + diff, four gates, BLOCKER/HIGH/MEDIUM/LOW), and a CI gate — required checks green on the final SHA — before merge. Opt out with --no-plan-review / --no-verify / --basic-review; the CI gate cannot be opted out.
 ---
 
-> **Scope rule (Léo, 2026-12-15 — overrides everything below):** do strictly what the issue asks. The loop runs unattended (Léo may be asleep): keep fixing, never stop to wait for him, but fix ONLY real production bugs inside the requested scope (BLOCKER/HIGH). Anything that would add guarantees, machinery, hardening, extra tests, or doc/wording refinement is NOTED into one follow-up issue, never implemented in the loop, and never counts as blocking. If a fix would need a design or scope change, do not make it: record it in the PR body under 'Needs Léo' and keep going with the rest. Never re-raise a NOTED item. Tests stay minimal (QA exists); never add CI jobs. Check CI on the first push.
+> **Scope rule (Léo, 2026-12-15):** do strictly what the issue asks. The loop runs unattended (Léo may be asleep): keep fixing, never stop to wait for him, but fix ONLY real production bugs inside the requested scope (BLOCKER/HIGH). Anything that would add guarantees, machinery, hardening, extra tests, or doc/wording refinement is NOTED into one follow-up issue, never implemented in the loop, and never counts as blocking. If a fix would need a design or scope change, do not make it: record it in the PR body under 'Needs Léo' and keep going with the rest. Never re-raise a NOTED item. Tests stay minimal (QA exists); never add CI jobs. Check CI on the first push. The sections below are written to agree with this rule; if one ever seems not to, this rule wins.
 
 # Autonomous Issue Drainer
 
@@ -45,8 +45,9 @@ Arguments: **$ARGUMENTS**
 | `label:<name>` | (none) | Only process issues with this label |
 | `--max-parallel=N` | 2 | Max concurrent subagents (keep low to avoid context overflow) |
 | `--dry-run` | false | Analyze only, don't process |
+| `--confirm` | false | Stop after printing the wave plan and wait for a go-ahead. Without it the drain starts right away and never waits for a person. |
 | `--no-merge` | false | Review PRs but don't auto-merge |
-| *(CI gate)* | always on | Before any merge, required status checks must be green on the PR's final SHA. `CI_FAILED` → coder fixes and the review loop re-runs; `CI_MISSING` (check never ran — billing, quota, runner) → PR held, never merged. No flag disables this. |
+| *(CI gate)* | always on | Before any merge, the repository's gate must be green on the PR's final SHA: its required status checks, or — for a repository whose instructions say hosted CI is disabled and name the commands — its local gate commands, run by the orchestrator (`full-review.md` Phase 3.5). `CI_FAILED` → coder fixes and the review loop re-runs; `CI_MISSING` (a check or gate command never ran) → PR held, never merged. No flag disables this; `--gate=github\|local` only picks the policy. |
 | `--skip-review` | false | Skip Phase 6 review/merge entirely (PRs left open) |
 | `--basic-review` | false | Use fast basic diff review (~1-2 min per PR) instead of the DEFAULT Claude↔Codex review loop (Codex reviews each PR, Claude fixes issues, repeat until approved, max 10 iterations per PR, ~5-15 min). |
 | `--no-plan-review` | false | Skip the DEFAULT single Codex plan review before coding. Claude writes the plan, Codex reviews it once against real code (diagnosis + fix side-effects), Claude absorbs the findings into the plan, then coding starts — no re-review round. Plan + review written to `.pair/` (gitignored, local to the worktree — never committed). |
@@ -55,6 +56,8 @@ Arguments: **$ARGUMENTS**
 | `--plan-model=M` | `fable` | Override the planner model (`fable\|opus\|sonnet\|haiku`). |
 | `--code-model=M` | `opus` | Override the coder model. |
 | `--review-model=M` | `fable` | Override the Claude model used for triage and as the read-only fallback of the Codex-primary reviews. |
+| `--plan-effort=E` | `high` | Effort level of the planner (`low\|medium\|high\|xhigh\|max`), passed to the writer runner as `--effort E`. |
+| `--code-effort=E` | `medium` | Effort level of the coder and fixer. |
 
 The legacy `--plan-review` / `--full-review` flags are accepted but redundant — they are now the default behavior. Fastest escape hatch (roughly the old default): `--no-plan-review --no-verify --basic-review`.
 
@@ -71,16 +74,16 @@ The legacy `--plan-review` / `--full-review` flags are accepted but redundant �
 
 Rules:
 
-1. **Every writer runner launch passes an explicit `--model`.** Reviewer models follow the isolated gateway; the routing above is the contract.
+1. **Every writer runner launch passes an explicit `--model`.** Reviewer models follow the isolated gateway; the routing above is the contract. The runner also states the effort level on every launch, and writers run with the repository's `CLAUDE.md`, hooks and settings loaded; where those rules and a plan disagree, the repository's rules win and the coder returns `plan_rejected`.
 2. **Provider fallback:** use the mandatory dispatch contract above. Claude remains primary; never retry an identical failed launch or downgrade a model. Grok is tried only when non-execution is proven.
 3. **Coder agents never plan.** A coder receives a finished `.pair/PLAN.md` and implements it. If the coder believes the plan is wrong, it stops and returns `"status": "plan_rejected"` with the reason — the planner (fable) revises, then the coder resumes. Coders do not silently redesign.
 4. **Reviewers never write code.** A reviewer produces verdicts and a fix list; the fixes are applied by a coder agent (opus).
 5. **Codex is unchanged** — it stays the external adversarial reviewer on its own default model. Never pass `--model` / `-c model=...` to Codex.
-6. **Subagents run Codex in the FOREGROUND.** Any role process (planner, reviewer, coder) must invoke `codex exec` as a **blocking** call and stay in the same turn until it returns. Never start Codex with `run_in_background` and then end the turn waiting for a task notification — **a subagent is not woken by its own background task**, so the turn simply ends and the agent sits idle until the orchestrator notices (observed: ~20 min lost per planner). If something is backgrounded anyway, poll it with `BashOutput` in a loop **within the same turn** until it exits. Only the main orchestrator loop may background work and rely on being re-invoked.
+6. **Writers wait for Codex in the same run.** A role process (planner, coder, fixer) calls `codex exec` as a blocking Bash call with `timeout: 600000`, the foreground ceiling. A call that outlives it moves to the background and Claude Code notifies the process when it exits; in a `claude -p` writer that leaves 10 more minutes. Wait for that notification and read the output file. Never return the role JSON while Codex is still running, and never treat missing output as approval.
 7. The dependency/wave analysis in Phases 2–3 is planning work; when it is non-trivial (>10 issues or ambiguous chains), delegate it to a planner agent (`fable`) instead of doing it in the main loop.
 8. **Never invoke `codex exec review` — it DISCARDS findings.** Every Codex call in this workflow, plan review and code review alike, uses plain `codex exec - -s <mode> --ephemeral --json` with the prompt on stdin — `read-only` for the plan review, `workspace-write` (with a writable `TMPDIR`, per `full-review.md`) for the code review so Codex can run the test suite. Measured on a real drain (COTIntelligence, 8 branches): on one branch the `review` subcommand returned a clean 249-character review *after 7 genuine file reads*, while the **same prompt** through `codex exec -` found two real defects and returned `VERDICT: CHANGES_REQUESTED`; across all eight branches the subcommand never once emitted the VERDICT line. So it is not only the verdict line that is lost — the findings are. **A zero-finding review from `codex exec review` is not evidence that a branch is clean; it is no evidence at all.** If one is ever produced, discard it and re-run through plain `codex exec`.
 9. **The code reviewer receives THREE inputs, every iteration:** (1) original requirements — issue body + comments + PR description; (2) the implementation plan — `<worktree>/.pair/PLAN.md` plus the Implementation Report Phase 5.5 wrote to `<worktree>/.pair/REPORT.md`; (3) the diff (`HEAD` vs `origin/<base>`). `$REVIEW_PROMPT` is **always** the Phase 1 template from `~/.claude/commands/full-review.md`, assembled with those inputs. Never send a bare word or a diff-only prompt — without the plan the reviewer cannot check architecture deviations, without the issue it cannot check requirements. Severity is `BLOCKER` / `HIGH` / `MEDIUM` / `LOW` with axis tags `[CORRECTNESS]` / `[AC]` / `[ARCH]` / `[SECURITY]` / `[CI]`; only BLOCKER and HIGH block. Every finding carries file, relevant code, why, reproduction scenario, proposed correction; Codex proposes, the reviewer triages, the coder applies. Codex never edits. **This is why worktrees survive until Phase 6 finishes** — `.pair/` lives only there.
-10. **CI is a gate, not a report.** Codex LGTM alone never merges a PR. `/full-review` Phase 3.5 waits for the checks on the final SHA and requires every required status context green. `CI_FAILED` → `[BLOCKER][CI]` finding, coder fixes, Codex re-reviews. `CI_MISSING` (a check that never ran — billing, quota, runner, provider) is missing evidence, never a pass: hold the PR with a comment and move on. Local test runs, the coder's or Codex's, never substitute. This workflow never changes branch protection and never uses `--admin` to bypass a failing or missing check.
+10. **CI is a gate, not a report.** Codex LGTM alone is not approval and never merges a PR. After the last review iteration, `/full-review` Phase 3.5 applies the repository's gate policy on the final SHA. `github` (default): every required status context is green. `local`: only for a repository whose own instructions say hosted CI is disabled and name the gate commands (or with `--gate=local`); the orchestrator runs those commands on the exact final SHA and posts the evidence. `CI_FAILED` goes back to the coder as a `[BLOCKER][CI]` finding and re-enters the review loop. `CI_MISSING` (a required check or gate command that never ran) is missing evidence, never a pass: hold the PR with a comment and move on. A coder's or Codex's own test run never substitutes for either policy. This workflow never changes branch protection and never uses `--admin` to bypass a failing or missing check.
 11. **Always aliases, never pinned ids.** Every model reference in this workflow is an alias (`fable`, `opus`, `sonnet`, `haiku`) that Claude Code resolves to the latest model of that family at launch time. Never write a full model id (a `claude-<family>-<version>` string) in a runner launch, a flag default, or these docs — a pinned id silently freezes the pipeline on an old model when the family moves. Aliases are also what the `--*-model=M` overrides accept.
 ---
 
@@ -202,7 +205,7 @@ Total: 4 waves to process 10 issues
 
 **Umbrella placement rule:** Umbrella issues with their own implementation work go into Wave 1 as independent. Umbrella issues that are purely tracking (no code to write) can be skipped — they'll auto-close when sub-issues are linked and closed.
 
-**Present the wave plan to the user and wait for confirmation before proceeding.**
+**Print the wave plan, then start Wave 1.** Do not wait for a confirmation: the drain runs unattended. Wait for a go-ahead only when `--confirm` was passed; `--dry-run` prints the plan and stops.
 
 ---
 
@@ -314,7 +317,7 @@ Goal: ONE adversarial Codex pass over the finished plan, checked against the **a
 **Bookkeeping:**
 - Run Codex from the worktree root so it reads real files.
 - Write the Codex output to `.pair/REVIEW.md` under a `## Codex Plan Review` header.
-- **Run Codex in the FOREGROUND — it is a blocking call.** Do NOT use `run_in_background` and do NOT end your turn waiting for a notification: you are a subagent, nothing will wake you, and the plan review stalls until the orchestrator notices. Normal runtime is 3–10 min — wait it out in this turn. If you background it anyway, poll `BashOutput` in a loop in this same turn until the process exits.
+- **Wait for Codex in this run.** Call it as a blocking Bash call with `timeout: 600000`. Normal runtime is 3–10 min. If the call outlives the timeout it moves to the background and you are notified when it exits: wait for that, then read the output. Do not return your JSON while it is still running.
 - Always pipe the prompt via stdin (large prompts as positional args silently hang per CLAUDE.md).
 - Capture stderr — empty stdout ≠ approval. Retry ONCE on empty output. If the second attempt is also empty, log a warning, set `plan_review: "unavailable"`, and hand the unreviewed plan to the coder.
 - Use: `printf '%s' "$PROMPT" | codex exec - -s read-only --ephemeral --json 2> "$CODEX_ERR"` (read-only sandbox signals review intent, faster). `codex exec` is non-interactive and auto-approves within the sandbox — no `-a`/`--ask-for-approval` (that's a global flag and errors after `exec`) and no `--full-auto` (legacy alias; errors on `review`).
@@ -552,7 +555,7 @@ There are two review modes. **Full review is the DEFAULT.** Use basic only if `-
 
 **Verification gate (from Phase 5.5):** a PR marked PLAN_NOT_MET is NEVER auto-merged, regardless of review outcome — review it anyway (the findings are still useful), but leave it open with a comment pointing at the Implementation Report.
 
-**CI gate (Rule 10):** nothing merges without `CI_GREEN` on the final SHA.
+**CI gate (Rule 10):** nothing merges without `CI_GREEN` on the final SHA, from the required checks or from the repository's declared local gate.
 
 ### Review Loop
 
@@ -599,15 +602,16 @@ for each PR in [#45, #46, #47]:
             MEDIUM/LOW → NOTED, batched into one follow-up issue per PR at the end.
             The fix list must be SELF-CONTAINED: exact file, exact line/region, and the current
             code being changed — so the coder can act without re-reading to locate the site.
-          - CODER agent (model: "opus"): apply exactly the ACCEPTed fixes, add a test for every
-            [CORRECTNESS] fix that had a reproduction scenario, run tests, commit, push.
+          - CODER agent (model: "opus"): apply exactly the ACCEPTed fixes, add at most one
+            regression test per fix (full-review.md Phase 3 rule), run tests, commit, push.
             Works from the fix list plus `.pair/CONTEXT.md`; does not re-explore the codebase.
             If a fix cannot be applied as specified, it returns the reason instead of improvising.
           - Update iteration history with outcomes (FIXED/DISMISSED/RECORDED/NOTED/BLOCKED) plus
             the dismissal reasons
           - Repeat until Codex returns LGTM with no BLOCKER/HIGH, or 10 iterations
-          - CI gate (full-review.md Phase 3.5): wait for the checks on the final SHA.
-            CI_GREEN → APPROVED. CI_FAILED → [BLOCKER][CI] finding from the failing job log,
+          - CI gate (full-review.md Phase 3.5), under the repository's gate policy: wait for
+            the required checks on the final SHA, or run its declared local gate commands
+            yourself and post the evidence. CI_GREEN → APPROVED. CI_FAILED → [BLOCKER][CI] finding from the failing job log,
             coder fixes, Codex re-reviews, gate again. CI_MISSING → HELD (Rule 10).
 
        c. Record the final result (APPROVED / MAX_ITERATIONS / BLOCKED / INCONCLUSIVE /
@@ -634,7 +638,7 @@ for each PR in [#45, #46, #47]:
        ```
        → Log: "PR #XX held: plan not met" and move to next PR
 
-     If CI_MISSING (a required check never reported on the final SHA):
+     If CI_MISSING (a required check never reported, or a local gate command could not run, on the final SHA):
        Do NOT merge. Do NOT use --admin. Do NOT touch branch protection.
        ```bash
        gh pr comment <PR> --body "Review passed but required CI check(s) never ran on <sha>: <contexts>. Holding until CI is restored and rerun on the same SHA — a check that did not run is not a pass."
@@ -701,6 +705,8 @@ gh pr checks <NUMBER> --json name,bucket,state,link
 # context → CI_FAILED. A required context absent from the list → CI_MISSING.
 # Required contexts: gh api repos/{owner}/{repo}/branches/<base>/protection/required_status_checks --jq '.contexts[]'
 # (404 = no protection → treat every reported check as required; zero checks reported = CI_MISSING).
+# A `local`-policy repository (full-review.md Phase 3.5) is gated by its declared commands instead:
+# run them on the final SHA and post the evidence before merging.
 
 # 2. Only on CI_GREEN:
 # NOTE: Cannot self-approve PRs on GitHub, so skip approval and merge directly
@@ -789,8 +795,8 @@ Issues closed:     2 (#12, #15)
 - **Some need attention:**
   - Log them for manual review later
   - Continue with next wave (don't block independent work)
-- **CI missing on every PR in the wave:** CI is down (billing/quota/runner). Stop draining — every further PR would be held anyway. Report the cause and wait for guidance
-- **Critical failure (>50% failed review):** Pause and ask for guidance
+- **CI missing on every PR in the wave:** the gate is down (billing/quota/runner, or a local gate that cannot run). Stop draining — every further PR would be held anyway. Print the final summary with the cause and end the run
+- **Critical failure (>50% failed review):** Stop draining. Print the final summary with the failures and end the run
 
 ---
 
@@ -910,8 +916,8 @@ Run without --dry-run to process.
 ## Safety Features
 
 1. **Max 3 parallel agents** (default 2) - Prevent system overload and context overflow
-2. **Confirmation before each wave** - User can abort
-3. **Automatic pause on high failure rate** - >50% failures stops processing
+2. **Wave plan printed before any work** - `--dry-run` previews it, `--confirm` waits for a go-ahead
+3. **Automatic stop on high failure rate** - >50% failures ends the run with a report
 4. **Worktree isolation** - Each issue in separate worktree
 5. **No force operations** - Safe git operations only
 

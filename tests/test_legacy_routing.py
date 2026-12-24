@@ -53,14 +53,14 @@ print(json.dumps(value))
 ''')
             binary.chmod(0o755)
 
-    def invoke(self, env=None, role='coder', claude=None, grok=None):
+    def invoke(self, env=None, role='coder', claude=None, grok=None, extra=()):
         env = env or {}
         result = subprocess.run([
             sys.executable, '-B', str(SCRIPTS / 'run_legacy_agent.py'),
             '--role', role, '--prompt', str(self.prompt), '--cwd', str(self.cwd),
             '--output', str(self.output), '--model', 'opus',
             '--claude-bin', str(claude or self.claude), '--grok-bin', str(grok or self.grok),
-            '--timeout', '2' if 'timeout' in env.values() else '15',
+            '--timeout', '2' if 'timeout' in env.values() else '15', *extra,
         ], capture_output=True, text=True, env={**os.environ, **env})
         self.assertNotIn('Traceback', result.stderr)
         return result.returncode
@@ -85,6 +85,31 @@ print(json.dumps(value))
                 self.assertEqual(task['stdin'], self.prompt.read_text())
                 self.assertIn('opus', task['args'])
 
+    @staticmethod
+    def flag(call, name):
+        return call['args'][call['args'].index(name)+1]
+
+    def test_task_loads_project_configuration_and_states_effort(self):
+        for role, effort in (('planner', 'high'), ('coder', 'medium'), ('fixer', 'medium')):
+            with self.subTest(role=role):
+                self.reset_artifacts(); self.assertEqual(self.invoke(role=role), 0)
+                probe, task = self.records()
+                self.assertNotIn('--safe-mode', task['args'])
+                self.assertIn('--strict-mcp-config', task['args'])
+                self.assertEqual(self.flag(task, '--effort'), effort)
+                self.assertEqual(self.flag(probe, '--effort'), 'low')
+                metadata = json.loads(self.output.with_suffix('.json.meta.json').read_text())
+                self.assertEqual((metadata['effort'], metadata['isolated']), (effort, False))
+
+    def test_effort_override_and_isolated_mode(self):
+        self.assertEqual(self.invoke(extra=('--effort', 'xhigh', '--isolated')), 0)
+        task = self.records()[1]
+        self.assertEqual(self.flag(task, '--effort'), 'xhigh')
+        self.assertIn('--safe-mode', task['args'])
+        self.reset_artifacts()
+        self.assertEqual(self.invoke(extra=('--effort', 'extreme')), 2)
+        self.assertEqual(self.records(), [])
+
     def test_probe_rejection_uses_grok_without_submitting_task_to_claude(self):
         for status in ('401','403','429','500','503','529'):
             with self.subTest(status=status):
@@ -94,6 +119,7 @@ print(json.dumps(value))
                 self.assertEqual(task['args'][task['args'].index('-p')+1], self.prompt.read_text())
                 self.assertEqual(task['stdin'], '')
                 self.assertNotIn('--model', task['args'])
+                self.assertNotIn('--effort', task['args'])
                 self.assertFalse((self.cwd/'NEVER').exists())
 
     def test_installed_claude_api_error_success_variant(self):

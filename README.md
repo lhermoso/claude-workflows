@@ -277,8 +277,8 @@ Wave 3: [#24]            — depends on #18 from wave 2
 
 **Safety features:**
 - Max 3 parallel agents to prevent context overflow
-- Confirmation before each wave
-- Auto-pause on >50% failure rate
+- Wave plan printed before any work (`--dry-run` previews it, `--confirm` waits for a go-ahead)
+- Auto-stop on >50% failure rate
 - Worktree isolation (no conflicts between parallel fixes)
 - No force git operations
 
@@ -352,8 +352,8 @@ Claude ↔ Codex review loop. Codex reviews the diff **against the original requ
 3. Every finding is `BLOCKER` / `HIGH` / `MEDIUM` / `LOW`, tagged `[CORRECTNESS]` / `[AC]` / `[ARCH]` / `[SECURITY]`, with file, relevant code, why, reproduction scenario, proposed correction. Codex never edits code
 4. Fixes all `BLOCKER` and `HIGH` findings, commits, and pushes (`MEDIUM`/`LOW` are noted, batched into a follow-up)
 5. Maintains an **iteration history** passed to Codex each round so it won't re-raise fixed/dismissed issues
-6. Repeats until Codex returns `VERDICT: LGTM` or max iterations (6)
-7. **CI gate:** waits for the PR's checks; required contexts must be green on the final SHA. A failing check goes back to the fix loop; a check that never ran is `CI_MISSING`, never a pass
+6. Repeats until Codex returns `VERDICT: LGTM` or max iterations (10)
+7. **CI gate:** waits for the PR's checks; required contexts must be green on the final SHA. For a repository whose `CLAUDE.md` says hosted CI is disabled and names its gate commands, runs those commands on the final SHA instead and posts the evidence. A failing check goes back to the fix loop; a check that never ran is `CI_MISSING`, never a pass
 8. Prints a summary with gate status, CI status, AC matrix, and all fixes applied
 
 ---
@@ -477,6 +477,12 @@ auth/quota/API rejection of that probe can select Grok. The actual task is never
 replayed after a failure, even if the probe previously succeeded: quota can
 change between probe and task. Unknown errors and probe timeouts fail closed.
 The original task prompt reaches Grok only as one literal `-p` argument.
+
+Writers always state their effort level (`high` for the planner, `medium` for
+the coder and fixer; `--plan-effort` / `--code-effort` on the pipeline commands
+override it) and load the target repository's `CLAUDE.md`, hooks and settings.
+`run_legacy_agent.py --isolated` restores the old `--safe-mode` launch for a
+repository whose configuration is not trusted.
 
 Final review remains Codex. Other legacy reviewer roles use the existing
 isolated Claude-primary/Codex-fallback gateway (or explicit Codex-only), not the

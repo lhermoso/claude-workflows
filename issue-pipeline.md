@@ -1,10 +1,10 @@
 ---
 allowed-tools: Write, Bash(python3:*), Bash(git:*), Bash(gh:*), Bash(grep:*), Bash(find:*), Bash(cat:*), Bash(npm:*), Bash(cargo:*), Bash(pnpm:*), Task
-argument-hint: <issue-description OR issue-number> [--no-plan-review] [--basic-review] [--no-verify] [--plan-model=M] [--code-model=M] [--review-model=M]
+argument-hint: <issue-description OR issue-number> [--no-plan-review] [--basic-review] [--no-verify] [--gate=github|local] [--plan-model=M] [--code-model=M] [--review-model=M] [--plan-effort=E] [--code-effort=E]
 description: Full pipeline: create issue (if needed), plan-review it (one Codex pass), fix it, verify implementation against plan (Implementation Report), create PR, full Claude↔Codex review (Codex gets requirements + plan + report + diff, four gates, BLOCKER/HIGH/MEDIUM/LOW), then CI must be green. Planner and finding triager run on the fable alias, the coder on the opus alias — always the latest model of each family, never a pinned id; plan-adherence and basic review are Codex-primary (fable fallback). ALL quality gates ON by default — use --no-plan-review / --basic-review / --no-verify to opt out.
 ---
 
-> **Scope rule (Léo, 2026-12-15 — overrides everything below):** do strictly what the issue asks. The loop runs unattended (Léo may be asleep): keep fixing, never stop to wait for him, but fix ONLY real production bugs inside the requested scope (BLOCKER/HIGH). Anything that would add guarantees, machinery, hardening, extra tests, or doc/wording refinement is NOTED into one follow-up issue, never implemented in the loop, and never counts as blocking. If a fix would need a design or scope change, do not make it: record it in the PR body under 'Needs Léo' and keep going with the rest. Never re-raise a NOTED item. Tests stay minimal (QA exists); never add CI jobs. Check CI on the first push.
+> **Scope rule (Léo, 2026-12-15):** do strictly what the issue asks. The loop runs unattended (Léo may be asleep): keep fixing, never stop to wait for him, but fix ONLY real production bugs inside the requested scope (BLOCKER/HIGH). Anything that would add guarantees, machinery, hardening, extra tests, or doc/wording refinement is NOTED into one follow-up issue, never implemented in the loop, and never counts as blocking. If a fix would need a design or scope change, do not make it: record it in the PR body under 'Needs Léo' and keep going with the rest. Never re-raise a NOTED item. Tests stay minimal (QA exists); never add CI jobs. Check CI on the first push. The sections below are written to agree with this rule; if one ever seems not to, this rule wins.
 
 # Issue Pipeline - Automated Flow
 
@@ -54,7 +54,7 @@ Determine the mode:
 | Plan Review (one Codex pass, before coding) | ON | `--no-plan-review` |
 | Verification Phase (inline plan-adherence + Implementation Report) | ON | `--no-verify` |
 | Full Claude↔Codex review loop on the PR | ON | `--basic-review` (falls back to fast diff review) |
-| CI gate (required checks green on the final SHA before the PR counts as approved) | ON | none — CI is never waived by this pipeline |
+| CI gate (the repository's gate green on the final SHA before the PR counts as approved: required GitHub checks, or its declared local gate commands) | ON | none — the gate is never waived by this pipeline; `--gate=github\|local` only picks the policy |
 
 The legacy `--plan-review` / `--full-review` flags are accepted but redundant — they are now the default behavior.
 
@@ -71,17 +71,19 @@ The legacy `--plan-review` / `--full-review` flags are accepted but redundant �
 
 Overrides: `--plan-model=M`, `--code-model=M`, `--review-model=M` (`fable\|opus\|sonnet\|haiku`). Defaults: plan and review `fable`, code `opus`.
 
+Effort: the writer runner always states it — `high` for the planner, `medium` for the coder and fixer. `--plan-effort=E` and `--code-effort=E` (`low\|medium\|high\|xhigh\|max`) override it; pass the value to the runner as `--effort E`.
+
 Rules:
 
-1. **Every writer runner launch passes an explicit `--model`.** Never inherit the session model; reviewer models follow the isolated gateway.
+1. **Every writer runner launch passes an explicit `--model`.** Never inherit the session model; reviewer models follow the isolated gateway. Writers run with the repository's `CLAUDE.md`, hooks and settings loaded; where those rules and a plan disagree, the repository's rules win and the coder returns `plan_rejected`.
 2. **Provider fallback:** use the mandatory dispatch contract above. Claude remains primary; never retry an identical failed launch or downgrade a model. Grok is tried only when non-execution is proven.
 3. **Coders never plan.** The coder receives a finished `.pair/PLAN.md`. If it concludes the plan is wrong, it stops and returns `plan_rejected` with evidence — the planner (fable) revises, then the coder resumes.
 4. **Reviewers never write code.** A reviewer emits verdicts and a precise fix list; a coder applies it.
 5. **Codex is unchanged** — external adversarial reviewer on its own default model. Never pass `--model` / `-c model=...` to Codex.
-6. **Subagents run Codex in the FOREGROUND.** Any role process (planner, reviewer, coder) must invoke `codex exec` as a **blocking** call and stay in the same turn until it returns. Never start Codex with `run_in_background` and then end the turn waiting for a task notification — **a subagent is not woken by its own background task**, so the turn simply ends and the agent sits idle until the orchestrator notices (observed: ~20 min lost per planner). If something is backgrounded anyway, poll it with `BashOutput` in a loop **within the same turn** until it exits. Only the main pipeline loop may background work and rely on being re-invoked.
+6. **Writers wait for Codex in the same run.** A role process (planner, coder, fixer) calls `codex exec` as a blocking Bash call with `timeout: 600000`, the foreground ceiling. A call that outlives it moves to the background and Claude Code notifies the process when it exits; in a `claude -p` writer that leaves 10 more minutes. Wait for that notification and read the output file. Never return the role JSON while Codex is still running, and never treat missing output as approval.
 7. **Never invoke `codex exec review` — it DISCARDS findings.** Every Codex call in this pipeline, plan review and code review alike, uses plain `codex exec - -s <mode> --ephemeral --json` with the prompt on stdin — `read-only` for the plan review, `workspace-write` (with a writable `TMPDIR`, per `full-review.md`) for the code review so Codex can run the test suite. Measured on a real drain (COTIntelligence, 8 branches): on one branch the `review` subcommand returned a clean 249-character review *after 7 genuine file reads*, while the **same prompt** through `codex exec -` found two real defects and returned `VERDICT: CHANGES_REQUESTED`; across all eight branches the subcommand never once emitted the VERDICT line. So it is not only the verdict line that is lost — the findings are. **A zero-finding review from `codex exec review` is not evidence that a branch is clean; it is no evidence at all.** If one is ever produced, discard it and re-run through plain `codex exec`.
 8. **The code reviewer receives THREE inputs, every iteration:** (1) original requirements — issue body + comments + PR description; (2) the implementation plan — `<worktree>/.pair/PLAN.md` plus the Implementation Report the Verification Phase wrote to `<worktree>/.pair/REPORT.md`; (3) the diff (`HEAD` vs `origin/<base>`). `$REVIEW_PROMPT` is **always** the Phase 1 template from `~/.claude/commands/full-review.md`, assembled with those inputs. Never send a bare word (`review`) or a diff-only prompt — a reviewer without the plan cannot check architecture deviations, and a reviewer without the issue cannot check requirements. Severity is `BLOCKER` / `HIGH` / `MEDIUM` / `LOW` with axis tags `[CORRECTNESS]` / `[AC]` / `[ARCH]` / `[SECURITY]` / `[CI]`; only BLOCKER and HIGH block. Every finding carries file, relevant code, why, reproduction scenario, proposed correction; Codex proposes, the reviewer triages, the coder applies. Codex never edits.
-9. **CI is a gate, not a report.** Codex LGTM alone is not approval. After the last review iteration, `/full-review` Phase 3.5 waits for the PR's checks and requires every required status context green on the final SHA. `CI_FAILED` goes back to the coder as a `[BLOCKER][CI]` finding and re-enters the review loop; `CI_MISSING` (a check that never ran — billing, quota, runner, provider) is missing evidence, never a pass: the pipeline reports it and stops. Local test runs, the coder's or Codex's, never substitute. Branch protection is never changed by this pipeline.
+9. **CI is a gate, not a report.** Codex LGTM alone is not approval. After the last review iteration, `/full-review` Phase 3.5 applies the repository's gate policy on the final SHA. `github` (default): every required status context is green. `local`: only for a repository whose own instructions say hosted CI is disabled and name the gate commands (or with `--gate=local`); the orchestrator runs those commands on the exact final SHA and posts the evidence. `CI_FAILED` goes back to the coder as a `[BLOCKER][CI]` finding and re-enters the review loop. `CI_MISSING` (a required check or gate command that never ran) is missing evidence, never a pass: the pipeline reports it and stops. A coder's or Codex's own test run never substitutes for either policy. Branch protection is never changed by this pipeline.
 10. **Always aliases, never pinned ids.** Every model reference in this workflow is an alias (`fable`, `opus`, `sonnet`, `haiku`) that Claude Code resolves to the latest model of that family at launch time. Never write a full model id (a `claude-<family>-<version>` string) in a runner launch, a flag default, or these docs — a pinned id silently freezes the pipeline on an old model when the family moves. Aliases are also what the `--*-model=M` overrides accept.
 ---
 
@@ -270,7 +272,7 @@ Goal: ONE adversarial Codex pass over the finished plan, checked against the **a
 **Bookkeeping:**
 - Run Codex from the worktree root so it reads real files.
 - Write the Codex output to `.pair/REVIEW.md` under a `## Codex Plan Review` header.
-- **Run Codex in the FOREGROUND — it is a blocking call.** Do NOT use `run_in_background` and do NOT end your turn waiting for a notification: you are a subagent, nothing will wake you, and the plan review stalls until the pipeline notices. Normal runtime is 3–10 min — wait it out in this turn. If you background it anyway, poll `BashOutput` in a loop in this same turn until the process exits.
+- **Wait for Codex in this run.** Call it as a blocking Bash call with `timeout: 600000`. Normal runtime is 3–10 min. If the call outlives the timeout it moves to the background and you are notified when it exits: wait for that, then read the output. Do not return your JSON while it is still running.
 - Always pipe the prompt via stdin (per CLAUDE.md — large prompts as positional args silently hang).
 - Capture stderr — empty stdout ≠ approval. Retry ONCE on empty output; if the second attempt is also empty, log a warning, set `plan_review: "unavailable"`, and hand the unreviewed plan to the coder.
 
@@ -486,7 +488,7 @@ Run these criteria through `run_review.py --primary codex --model fable` (or exp
    - No regressions in related functionality
 
 Based on the reviewer's verdict:
-- If **SAFE TO MERGE** → run the **CI gate** (`/full-review` Phase 3.5: wait for checks on the final SHA, required contexts must be `CI_GREEN`). `CI_GREEN` → proceed to merge. `CI_FAILED` → coder agent (`opus`) fixes from the failing job log, reviewer re-checks, gate again. `CI_MISSING` → stop, report which contexts never ran; do not merge.
+- If **SAFE TO MERGE** → run the **CI gate** (`/full-review` Phase 3.5, under the repository's gate policy, on the final SHA). `CI_GREEN` → proceed to merge. `CI_FAILED` → coder agent (`opus`) fixes from the failing job log, reviewer re-checks, gate again. `CI_MISSING` → stop, report which contexts or gate commands never ran; do not merge.
 - If **NEEDS CHANGES** → hand the fix list to a coder agent (`opus`) to apply, or stop and report if the changes are out of scope
 
 ### If full review (default):
@@ -503,15 +505,15 @@ Run `/full-review <pr-number> --plan=<worktree>/.pair/PLAN.md --report=<worktree
    c. Parse **all** `agent_message` events (`parse_review`), not just the last — prefer the message carrying `VERDICT:`/the AC matrix; `PARTIAL_REVIEW` / `NO_REVIEW_OUTPUT` follow `full-review.md` Phase 2 (never approve on them).
    d. If `VERDICT: LGTM` and no BLOCKER/HIGH remain → Codex gate passed, go to step 4
    e. **Triager (`fable`, `run_review.py --primary claude --model fable`):** triage each BLOCKER/HIGH into ACCEPT (real, must fix) or DISMISS (with reason — same-axis escalation, out-of-scope smell; **never** for `[AC]`/`[ARCH]`/`[SECURITY]`) or, for `[ARCH]` deviations that break no invariant, RECORDED (document the better path, update `.pair/PLAN.md`). Verify each finding's reproduction scenario is real before accepting. Emit a precise fix list (`<file>:<line>` — current code — what to change — why), starting from Codex's proposed correction but correcting it when it is wrong. It does not edit files. MEDIUM/LOW → NOTED, batched into one follow-up issue at the end.
-   f. **Coder agent (`model: "opus"`):** apply exactly the ACCEPTed fixes, add a test for every `[CORRECTNESS]` fix that had a reproduction scenario, run tests, commit, push. Works from the fix list plus `.pair/CONTEXT.md`; does not re-explore the codebase. If a fix can't be applied as specified, return the reason instead of improvising.
+   f. **Coder agent (`model: "opus"`):** apply exactly the ACCEPTed fixes, add at most one regression test per fix under the `full-review.md` Phase 3 rule, run tests, commit, push. Works from the fix list plus `.pair/CONTEXT.md`; does not re-explore the codebase. If a fix can't be applied as specified, return the reason instead of improvising.
    g. Update `ITERATION_HISTORY` with outcomes (FIXED/DISMISSED/RECORDED/NOTED/BLOCKED) plus dismissal reasons
    h. Repeat
-4. **CI gate (`full-review.md` Phase 3.5).** Wait for the checks on the final SHA. `CI_GREEN` → **APPROVED**. `CI_FAILED` → pull the failing job log, record a `[BLOCKER][CI]` finding in `ITERATION_HISTORY`, coder fixes, back to step 3 (Codex re-reviews the CI fix), then this gate again. `CI_MISSING` → **not approved**: report the contexts that never ran and stop; do not merge, do not touch branch protection, do not substitute local runs.
+4. **CI gate (`full-review.md` Phase 3.5).** Apply the repository's gate policy on the final SHA: wait for the required checks (`github`), or run the declared gate commands yourself and post the evidence (`local`). `CI_GREEN` → **APPROVED**. `CI_FAILED` → pull the failing job log, record a `[BLOCKER][CI]` finding in `ITERATION_HISTORY`, coder fixes, back to step 3 (Codex re-reviews the CI fix), then this gate again. `CI_MISSING` → **not approved**: report the contexts or gate commands that never ran and stop; do not merge, do not touch branch protection, do not substitute an ad-hoc test run.
 
 Based on the result:
-- If **APPROVED** (Codex LGTM + CI green) → done
+- If **APPROVED** (Codex LGTM + gate green) → done
 - If **Max iterations with unresolved BLOCKER/HIGH** → List remaining issues and stop
-- If **BLOCKED** → follow-up issue with remediation plan; report the PR as incomplete and stop
+- If **BLOCKED** → the blocked items and their remediation plans are in the PR body under `## Needs Léo`; report the PR as incomplete and stop
 - If **CI_FAILED / CI_MISSING** → report with the failing/missing contexts and stop
 
 ---
@@ -528,9 +530,9 @@ PR:     #<pr-number>
 Plan:   <plan-review result: reviewed | skipped | unavailable>
 Report: <N as planned · N diverged · N missing · N unplanned | skipped>
 Review: <APPROVED | MAX_ITERATIONS | BLOCKED | INCONCLUSIVE> · N iterations · inputs: requirements + plan + report + diff
-CI:     <GREEN (<checks>) | FAILED (<checks>) | MISSING (<contexts>)>
+CI:     <GREEN (<checks> | local: <commands> @ <sha>) | FAILED (<checks>) | MISSING (<contexts>)>
 Status: <APPROVED only when Review=APPROVED and CI=GREEN; otherwise NEEDS ATTENTION with the reason>
-Models: plan=<fable|…> · code=<opus|…> · review=<fable|…>
+Models: plan=<fable|…> (effort <high|…>) · code=<opus|…> (effort <medium|…>) · review=<fable|…>
 URL:    <pr-url>
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -555,7 +557,7 @@ If any phase fails:
 - **Tests fail:** Report which tests failed and the error output, suggest manual investigation
 - **PR creation fails:** Check if branch was pushed, if remote is accessible
 - **`.pair/PLAN.md` or `.pair/REPORT.md` missing at review time:** the worktree was removed early or the Verification Phase did not write the report. Do not review without them when the planner ran — report the pipeline bug
-- **CI_MISSING:** a required check never reported (billing, quota, runner, provider). Never a pass. Report the contexts and stop; the user restores CI and reruns the same SHA
+- **CI_MISSING:** a required check never reported (billing, quota, runner, provider), or a declared local gate command could not run. Never a pass. Report what is missing and stop; the user restores the gate and reruns the same SHA. A repository that has hosted CI disabled on purpose must say so in its `CLAUDE.md` and name its gate commands (`full-review.md` Phase 3.5), or be run with `--gate=local`
 
 ---
 
