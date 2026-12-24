@@ -11,6 +11,34 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ### Fixed
 
+- **Writers no longer run blind to the repository's rules or at an unstated
+  effort.** `run_legacy_agent.py` launched planner, coder and fixer with
+  `--safe-mode`, which skips `CLAUDE.md`, hooks and settings, and with no
+  `--effort`, so the level was whatever the resolved model defaults to
+  (`medium` on current Fable and Opus). It now loads the repository's
+  configuration (`--isolated` restores safe mode; MCP servers stay off) and
+  always passes `--effort`: `high` for the planner, `medium` for coder and
+  fixer, overridable with `--effort` on the runner and `--plan-effort` /
+  `--code-effort` on `issue-pipeline` and `drain-issues`. The sidecar records
+  both.
+- **The CI gate follows the repository's gate policy.** A repository whose
+  instructions say hosted CI is disabled and name its gate commands is gated by
+  those commands, run by the orchestrator on the exact final SHA with the
+  evidence posted on the PR (`full-review.md` Phase 3.5, `--gate=github|local`).
+  Before, such a repository could only ever end in `CI_MISSING`. Zero reported
+  checks alone still means `CI_MISSING`.
+- **One rule per subject under the scope rule.** Text that contradicted the
+  2026-12-15 scope rule is rewritten: a fix that needs a design or scope change
+  goes under `## Needs Léo` and the loop continues (final result `BLOCKED`)
+  instead of stopping; `MEDIUM`/`LOW` are never fixed in-loop; at most one
+  regression test per accepted fix; `drain-issues` starts without waiting for a
+  confirmation (`--confirm` restores it) and ends with a report instead of
+  pausing for guidance.
+- **Stale leftovers.** `full-review.md` no longer stages with `git add -A` or
+  signs commits with a pinned model; its diagram names the Fable planner; the
+  README states 10 review iterations; the "poll `BashOutput`" rule, which named
+  a tool that no longer exists, now describes how a writer waits for Codex.
+
 - **Review gates no longer void sound verdicts over SHAs.** The gateway output
   contract told reviewers to "copy reviewed_head/base/merge_base_sha exactly"
   but never stated them, so reviewers had to discover them: Codex read the live

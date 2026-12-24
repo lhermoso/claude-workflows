@@ -1,10 +1,10 @@
 ---
 allowed-tools: Bash, Read, Edit, Write, Grep, Glob, Agent
-argument-hint: <pr-number> [--plan=<path/to/PLAN.md>] [--report=<path/to/REPORT.md>] [--no-ci-gate]
+argument-hint: <pr-number> [--plan=<path/to/PLAN.md>] [--report=<path/to/REPORT.md>] [--gate=github|local] [--no-ci-gate]
 description: Nuclear Claude ↔ Codex review loop - Codex reviews the diff against the ORIGINAL REQUIREMENTS and the IMPLEMENTATION PLAN across four gates (correctness, requirements, architecture, security) plus an explicit defect checklist; Claude fixes, repeat until approved; then CI must be green before the PR counts as approved
 ---
 
-> **Scope rule (Léo, 2026-12-15 — overrides everything below):** do strictly what the issue asks. The loop runs unattended (Léo may be asleep): keep fixing, never stop to wait for him, but fix ONLY real production bugs inside the requested scope (BLOCKER/HIGH). Anything that would add guarantees, machinery, hardening, extra tests, or doc/wording refinement is NOTED into one follow-up issue, never implemented in the loop, and never counts as blocking. If a fix would need a design or scope change, do not make it: record it in the PR body under 'Needs Léo' and keep going with the rest. Never re-raise a NOTED item. Tests stay minimal (QA exists); never add CI jobs. Check CI on the first push.
+> **Scope rule (Léo, 2026-12-15):** do strictly what the issue asks. The loop runs unattended (Léo may be asleep): keep fixing, never stop to wait for him, but fix ONLY real production bugs inside the requested scope (BLOCKER/HIGH). Anything that would add guarantees, machinery, hardening, extra tests, or doc/wording refinement is NOTED into one follow-up issue, never implemented in the loop, and never counts as blocking. If a fix would need a design or scope change, do not make it: record it in the PR body under 'Needs Léo' and keep going with the rest. Never re-raise a NOTED item. Tests stay minimal (QA exists); never add CI jobs. Check CI on the first push. The sections below are written to agree with this rule; if one ever seems not to, this rule wins.
 
 # Full Review: Nuclear Claude ↔ Codex Review Loop
 
@@ -24,7 +24,7 @@ You are entering an automated **nuclear review-fix loop** for **PR #$ARGUMENTS**
 ## The Cycle
 
 ```
-REQUIREMENTS ──► PLAN (opus) ──► DIFF (opus) ──► REVIEW (Codex) ──► FIXES (opus) ──► TESTS / CI
+REQUIREMENTS ──► PLAN (fable) ──► DIFF (opus) ──► REVIEW (Codex) ──► FIXES (opus) ──► TESTS / CI
 ```
 
 This command owns the last three boxes. The reviewer receives **three inputs** every iteration:
@@ -59,7 +59,8 @@ Findings carry an axis tag: `[CORRECTNESS]`, `[AC]`, `[ARCH]`, `[SECURITY]`, `[C
 - Each iteration: Codex reviews → if changes requested → you fix & push → Codex reviews again. **Codex never edits code** — it reads, reproduces, and reports. Corrections are proposed in the finding and applied by the coder.
 - **Default scope:** prefer fixes limited to files already changed by the PR. Do NOT request or perform unrelated refactors or broad architectural cleanup.
 - After fixing, commit and push to the PR branch (do NOT create a new PR).
-- **Approval = Codex LGTM AND CI green.** A Codex LGTM with failing, pending, or missing CI is `CI_FAILED` / `CI_MISSING`, never `APPROVED` (Phase 3.5). Only `--no-ci-gate` skips the CI wait, and then the result is reported as `APPROVED_NO_CI`, never `APPROVED`.
+- **Approval = Codex LGTM AND the repository's gate green.** The gate is the required GitHub checks, or the repository's declared local gate commands on the exact final SHA (Phase 3.5 says which). A Codex LGTM with a failing, pending, or missing gate is `CI_FAILED` / `CI_MISSING`, never `APPROVED`. Only `--no-ci-gate` skips the gate, and then the result is reported as `APPROVED_NO_CI`, never `APPROVED`.
+- **The loop never waits for a person.** A finding that cannot be fixed inside the scope rule is recorded and the loop goes on with the rest; the final result then says `BLOCKED`.
 - When all gates pass and CI is green, print a summary and stop.
 
 ## Completeness / Security Carve-Out (overrides default scope)
@@ -68,7 +69,7 @@ The default "stay inside the diff" rule is for *code smells*. It does **not** ap
 
 - A finding is **NOT** dismissible as "scope expansion" if it is BLOCKER/HIGH and tagged `[AC]`, `[ARCH]`, or `[SECURITY]`.
 - You MAY touch non-diff files **only** when the change is the *minimal direct fix* required to (a) satisfy an explicit acceptance criterion, (b) restore an invariant the plan's Side-Effects Trace named, or (c) close a realistic security hole on the PR's affected path. Codex must name the non-diff file and explain why the changed files alone cannot fix it.
-- If the required fix is broad, architectural, or risky → do **not** approve and do **not** hack it in. Mark the PR **BLOCKED**, open a follow-up issue with a concrete remediation plan, and report the PR as **incomplete** — never silently approve a half-delivered feature.
+- If the required fix is broad, architectural, risky, or needs a design or scope change → do **not** approve and do **not** hack it in. Record the finding and a concrete remediation plan in the PR body under `## Needs Léo`, keep fixing the other accepted findings, and never re-raise it. The final result is **BLOCKED** and the PR is reported as **incomplete** — never silently approve a half-delivered feature.
 
 ## Anti-Escalation Rule
 
@@ -449,7 +450,7 @@ Read the final `VERDICT:` line — it is authoritative. Then cross-check against
 1. **`VERDICT: LGTM`** (and no `BLOCKER`/`HIGH` findings of any axis remain) → Codex gate passed, go to **Phase 3.5 (CI gate)**.
 2. **`VERDICT: CHANGES_REQUESTED`**, or any `BLOCKER`/`HIGH` finding (`[CORRECTNESS]`, `[AC]`, `[ARCH]`, `[SECURITY]`) present → proceed to Phase 3.
 3. **`VERDICT: BLOCKED`** → **count the findings before acting; the verdict line alone is not the signal.** There are three distinct causes:
-   - **Real block** — a BLOCKER/HIGH `[AC]`/`[ARCH]`/`[SECURITY]` finding needs a fix too big for this PR. Do NOT approve. Open a follow-up issue with the remediation plan, report the PR as **incomplete/blocked**, and stop the loop.
+   - **Real block** — a BLOCKER/HIGH `[AC]`/`[ARCH]`/`[SECURITY]` finding needs a fix too big for this PR. Do NOT approve. Record it with the remediation plan under `## Needs Léo` in the PR body, then go to Phase 3 for any other BLOCKER/HIGH finding in the same review. The loop ends when only `Needs Léo` items remain, and the final result is **BLOCKED**.
    - **Degraded** — the gateway failed but Codex inspected the diff anyway and returned real findings (look for "findings come from manual committed-diff inspection"). **The findings are valid** — treat them on their merits and continue the loop.
    - **Infra abort** — zero findings, and the prose blames Codex's own tooling ("Gateway self-check failed"; "Blocker is review infrastructure, not requested code changes"). This is a **failed** review, not an approval and not a code block. Re-run with a writable `TMPDIR` and `-s workspace-write`. If it still aborts, say the review is **inconclusive** — never approve on it, and never present your own test runs as if they were the independent gate.
 4. **`NO_REVIEW_OUTPUT`** → DO NOT treat as approved. Empty output means Codex failed to run AND the retry also produced nothing. Inspect `$CODEX_ERR` for the cause (auth, rate-limit, ARG_MAX, prompt-too-large, network). The runner already retried once; do not loop indefinitely. If still empty, abort the loop and report status `inconclusive` with the stderr head — never auto-merge on inconclusive review.
@@ -462,13 +463,13 @@ Print the full review text (including the AC Coverage Matrix and Defect Checklis
 
 For each `BLOCKER` and `HIGH` finding, first classify it:
 
-- **`[AC]`, `[ARCH]`, or `[SECURITY]` finding** → the carve-out applies. Fix it even if it touches a non-diff file, **provided** the fix is minimal and direct. If the fix is broad/architectural/risky → escalate to **BLOCKED** (follow-up issue), do not jam it in. **Never** dismiss an `[AC]`/`[ARCH]`/`[SECURITY]` finding as scope expansion or same-axis escalation.
+- **`[AC]`, `[ARCH]`, or `[SECURITY]` finding** → the carve-out applies. Fix it even if it touches a non-diff file, **provided** the fix is minimal and direct. If the fix is broad/architectural/risky → record it under `## Needs Léo` (final result **BLOCKED**), do not jam it in, and continue with the other findings. **Never** dismiss an `[AC]`/`[ARCH]`/`[SECURITY]` finding as scope expansion or same-axis escalation.
   - `[ARCH]` nuance: if the deviation is a *better* path than the plan and breaks no recorded invariant, the fix is to **record the deviation** (PR body + iteration history, and update `.pair/PLAN.md` if it exists) rather than to revert the code. Codex's finding must have named a broken invariant to require a code change.
 - **Same-axis escalation** (correctness concern from a prior iteration, now a stricter variant of an already-agreed fix): **dismiss** per the Anti-Escalation Rule. Record in history. Do not fix.
 - **Scope expansion** of a *correctness/smell* finding (fix requires editing untouched files or restructuring unrelated code): **dismiss** as out-of-scope. Record in history with a one-line follow-up note. Do not fix.
 - **Genuine new correctness bug on a realistic path**: fix it.
 
-`MEDIUM`/`LOW` findings: do not fix in-loop unless the fix is a one-liner inside a file you are already editing for a blocking finding. Otherwise record as `NOTED`; open a single follow-up issue for the MEDIUMs at the end.
+`MEDIUM`/`LOW` findings: never fix in-loop. Record them as `NOTED` and open a single follow-up issue for them at the end.
 
 Send the accepted findings and the following instructions as a private prompt
 to `run_legacy_agent.py --role fixer --model opus` per the mandatory dispatch
@@ -481,21 +482,21 @@ For each issue in the fixer prompt:
 1. Read the file mentioned in the review — the finding's "Relevant code" block tells you the exact site
 2. Understand the issue Codex described; verify the reproduction scenario is real
 3. Start from the "Proposed correction", but fix the root cause — do not apply a correction you can see is wrong just because it was proposed
-4. Make any in-scope companion changes (tests, config). Every `[CORRECTNESS]` fix with a reproduction scenario gets a test that encodes that scenario. If the fix sprawls beyond the carve-out, reclassify as BLOCKED.
+4. Make only the companion changes the fix needs. Add at most one regression test per accepted BLOCKER/HIGH fix, encoding the finding's reproduction scenario, and only when no existing test already fails on it and the repository's test setup can express it without new machinery. Any other test idea is `NOTED`. If the fix sprawls beyond the carve-out, reclassify it as `Needs Léo`.
 
 After all fixes:
 
 ```bash
-git add -A
+# Stage only the files the fixer reported and you inspected. Never `git add -A`,
+# never `.pair/`.
+git add <file> [<file> ...]
 git commit -m "fix: address Codex nuclear review feedback (iteration N)
 
 Fixed issues:
 - [BLOCKER][CORRECTNESS] description...
 - [HIGH][AC] description...
 - [HIGH][ARCH] description...
-- [HIGH][SECURITY] description...
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+- [HIGH][SECURITY] description..."
 git push
 ```
 
@@ -513,7 +514,7 @@ Iteration N:
 - [HIGH][SECURITY] <vuln> → FIXED: <what you changed>
 - [HIGH][CORRECTNESS] <issue> → DISMISSED (escalation): same axis as iter K's <finding>; stricter variant of already-fixed concern
 - [HIGH][CORRECTNESS] <issue> → DISMISSED (out-of-scope): would require editing <file> the PR does not touch; follow-up issue
-- [BLOCKER][AC] <criterion> → BLOCKED: needs <broad change>; follow-up issue #M opened; PR incomplete
+- [BLOCKER][AC] <criterion> → BLOCKED: needs <broad change>; recorded under 'Needs Léo'; PR incomplete
 - [MEDIUM][...] <issue> → NOTED (non-blocking; follow-up)
 - [LOW][...] <issue> → NOTED
 ```
@@ -535,7 +536,26 @@ Then **go back to Phase 1** with the next iteration number.
 
 Runs only after Codex returns LGTM (Phase 2 case 1, or two corroborating PARTIAL_REVIEWs). Skipped only with `--no-ci-gate`, and then the final result is `APPROVED_NO_CI`.
 
-**Rule (from global CLAUDE.md, restated so it cannot be waived in-loop):** a required check that did not run is missing evidence, not a pass. A billing, quota, runner, or provider failure explains why it did not run; it never satisfies it. Local test runs — yours or Codex's — do not substitute for the required status context.
+### Gate policy
+
+Decide the policy once per PR, before waiting on anything:
+
+1. `--gate=github` or `--gate=local` in `$ARGUMENTS` decides it.
+2. Otherwise read the repository's own instructions (`CLAUDE.md`, then `AGENTS.md`, at the repository root). The policy is `local` only when they state that hosted CI is disabled or that local gates are the merge evidence, **and** name the commands to run.
+3. Otherwise the policy is `github`.
+
+A PR that merely reports zero checks never selects `local` by itself: under `github` that is `CI_MISSING`.
+
+**`local` policy.** The orchestrator runs the gate itself; it never accepts a coder's or Codex's report of having run it.
+
+1. Take the commands the repository's instructions require for the surfaces this diff touches (for example a universal gate plus a platform gate when that platform's files changed).
+2. In the PR worktree, confirm `git status --porcelain` is empty and `git rev-parse HEAD` equals the pushed PR head. Run each command there, as a background Bash command when it can outlive the foreground limit.
+3. Every command exits 0 → `CI_GREEN`. Any command exits nonzero → `CI_FAILED: <command>`; the failing output is the job log for the `[BLOCKER][CI]` finding. A command that cannot run (missing tool, service, simulator, credentials) → `CI_MISSING: <command>`.
+4. Post one PR comment with the evidence: head SHA, each command, its exit code and the last lines of its output. If the head changes afterwards, the evidence is void and the gate runs again.
+
+Then act on the result exactly as below. The rest of this phase describes the `github` policy.
+
+**Rule (from global CLAUDE.md, restated so it cannot be waived in-loop):** a required check that did not run is missing evidence, not a pass. A billing, quota, runner, or provider failure explains why it did not run; it never satisfies it. Ad-hoc local test runs — the coder's, the fixer's or Codex's — do not substitute for the required status context. The only local evidence that counts is the declared gate of a `local`-policy repository, run as above.
 
 ```bash
 # Wait for checks on the PR head to settle. gh has no non-interactive
@@ -579,11 +599,11 @@ Act on the result:
 
 - **`CI_GREEN`** → **APPROVED**. Go to Phase 4.
 - **`CI_FAILED: <checks>`** → pull the failing job log (`gh run view <run-id> --log-failed`, run id from the check's `link`), turn each distinct failure into a `[BLOCKER][CI]` finding in the iteration history (file, failing test/step, error text, proposed fix), and go back to **Phase 3** to fix it. That counts as an iteration. After the fix is pushed, re-run **Phase 1** (Codex must re-review the CI fix — a CI fix is code), then this gate again. If the failure is unrelated to the PR (flaky test, base-branch breakage confirmed by the same failure on `origin/$BASE_BRANCH`), say so with the evidence, re-run the check once (`gh run rerun <run-id> --failed`), and if it still fails report `CI_FAILED` — do not approve.
-- **`CI_MISSING: <checks>`** → the PR is **not approved**. Report `CI_MISSING` with the list of contexts that never reported and the reason if visible (`gh run list --branch <head> --limit 5` — a run that never started, a billing/quota message, a runner error). Do not retry indefinitely; do not touch branch protection; do not present your own or Codex's test run as a substitute. The user must restore CI and rerun the same SHA.
+- **`CI_MISSING: <checks>`** → the PR is **not approved**. Report `CI_MISSING` with the list of contexts (or local gate commands) that never ran and the reason if visible (`gh run list --branch <head> --limit 5` — a run that never started, a billing/quota message, a runner error; or the missing tool for a local gate). Do not retry indefinitely; do not touch branch protection; do not present an ad-hoc test run as a substitute. The user must restore the gate and rerun the same SHA.
 
 ## Phase 4: Approved — Summary
 
-When Codex LGTM + CI green (or max iterations reached / BLOCKED / CI_FAILED / CI_MISSING), print:
+When Codex LGTM + gate green (or max iterations reached / BLOCKED / CI_FAILED / CI_MISSING), print:
 
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -603,7 +623,7 @@ Gate status:
 - Requirements: PASS (all explicit criteria covered) / N missing-or-partial
 - Architecture: PASS / N/A / N deviations breaking invariants
 - Security:     PASS / N open
-- CI:           GREEN (<checks>) / FAILED (<checks>) / MISSING (<contexts>) / SKIPPED (--no-ci-gate)
+- CI:           GREEN (<checks> | local: <commands> @ <sha>) / FAILED (<checks>) / MISSING (<contexts>) / SKIPPED (--no-ci-gate)
 
 AC Coverage Matrix (final):
 [paste the matrix from the last review]
@@ -619,9 +639,11 @@ Review History:
 Fixes Applied:
 - [list of commits pushed]
 
-Follow-up issues opened (if any):
-- #M: [blocked item + remediation plan]
-- #K: [MEDIUM findings batched]
+Needs Léo (if any — also in the PR body):
+- [blocked item + remediation plan]
+
+Follow-up issue opened (if any):
+- #K: [NOTED findings batched]
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
 
@@ -633,5 +655,5 @@ Follow-up issues opened (if any):
 - **Severity:** `BLOCKER` / `HIGH` / `MEDIUM` / `LOW`, each tagged `[CORRECTNESS]` / `[AC]` / `[ARCH]` / `[SECURITY]` / `[CI]`. Only BLOCKER and HIGH block approval. Legacy `[P1]`/`[P2]`/`[P3]` in older transcripts map to BLOCKER / HIGH / MEDIUM.
 - **Finding format is mandatory:** file, relevant code, why, reproduction scenario, proposed correction. Codex proposes; the coder applies after the reviewer's triage. Codex never edits.
 - The iteration history is passed to Codex each round so it knows what was fixed/dismissed. If Codex re-raises a *correctness* issue already dismissed, skip it. **Never** skip a re-raised `[AC]`/`[ARCH]`/`[SECURITY]` issue on those grounds.
-- Approval is gated on the `VERDICT:` line AND zero open BLOCKER/HIGH across all gates AND green required CI — not on fuzzy phrases like "looks good", and never on local test runs standing in for CI.
+- Approval is gated on the `VERDICT:` line AND zero open BLOCKER/HIGH across all gates AND the repository's gate green (Phase 3.5) — not on fuzzy phrases like "looks good", and never on an ad-hoc test run standing in for the gate.
 - Preserve the PR's original intent. The only sanctioned scope expansion is the minimal direct fix for an explicit AC gap, a broken plan invariant, or a real security hole.

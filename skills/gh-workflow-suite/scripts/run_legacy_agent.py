@@ -3,6 +3,12 @@
 
 Reviewers use Codex's existing review path, not this writer-capable process.
 Each output path is consumed before launch; uncertain attempts are never replayed.
+
+Writers run with the target repository's own configuration loaded (CLAUDE.md,
+hooks, settings), because those carry the project's mandatory gates. Pass
+--isolated to launch with --safe-mode instead, for a repository whose
+configuration is not trusted. Every launch states its effort level, so the
+session default of the resolved model never decides it silently.
 """
 from __future__ import annotations
 
@@ -19,6 +25,10 @@ from run_claude_review import _terminate_process_group
 
 TOOLS = "Read,Grep,Glob,Edit,Write,MultiEdit,NotebookEdit,Bash"
 SCHEMA = {"type": "object"}
+EFFORT_LEVELS = ('low', 'medium', 'high', 'xhigh', 'max')
+# Planning decides the whole change, so it gets the higher level. Coder and
+# fixer work from a finished plan or fix list inside a fixed time budget.
+ROLE_EFFORT = {'planner': 'high', 'coder': 'medium', 'fixer': 'medium'}
 UNAVAILABLE_STATUSES = {401, 403, 429, 500, 502, 503, 529}
 
 
@@ -63,6 +73,10 @@ def main():
     parser.add_argument('--cwd', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--model', default='opus')
+    parser.add_argument('--effort', choices=EFFORT_LEVELS,
+                        help='default: high for planner, medium for coder and fixer')
+    parser.add_argument('--isolated', action='store_true',
+                        help='launch the task with --safe-mode: no CLAUDE.md, hooks, skills or MCP')
     parser.add_argument('--timeout', type=int, default=1800)
     parser.add_argument('--claude-bin', default=os.environ.get('CLAUDE_BIN', 'claude'))
     parser.add_argument('--grok-bin', default=os.environ.get('GROK_BIN', 'grok'))
@@ -100,6 +114,7 @@ def main():
         print(str(exc), file=sys.stderr)
         return 2
 
+    effort = args.effort or ROLE_EFFORT[args.role]
     attempts = []
 
     def finish(code, value, reason=None):
@@ -107,7 +122,8 @@ def main():
         result_stream.truncate()
         result_stream.write(json.dumps(value, ensure_ascii=False) + '\n')
         result_stream.close()
-        metadata = {'role': args.role, 'attempts': attempts, 'exit_code': code,
+        metadata = {'role': args.role, 'effort': effort, 'isolated': args.isolated,
+                    'attempts': attempts, 'exit_code': code,
                     'reason': reason, 'provider': attempts[-1]['provider'] if attempts else None}
         # Model output never supplies provider provenance.
         metadata_stream.write(json.dumps(metadata, indent=2) + '\n')
@@ -116,16 +132,20 @@ def main():
             print(reason, file=sys.stderr)
         return code
 
-    command = [args.claude_bin, '-p', '--safe-mode', '--permission-mode', 'dontAsk',
+    # --strict-mcp-config keeps MCP servers out of both modes: the tool list
+    # above cannot call them, so starting them would only add latency.
+    command = [args.claude_bin, '-p', *(['--safe-mode'] if args.isolated else []),
+               '--strict-mcp-config', '--permission-mode', 'dontAsk',
                '--tools', TOOLS, '--allowedTools', TOOLS, '--no-session-persistence',
-               '--input-format', 'text', '--output-format', 'json', '--model', args.model]
+               '--input-format', 'text', '--output-format', 'json',
+               '--model', args.model, '--effort', effort]
     try:
         # This constant, tool-free request precedes the real task. Thus even a
         # completed API rejection cannot have executed the role's instructions.
         probe_command = [args.claude_bin, '-p', '--safe-mode', '--permission-mode',
                          'dontAsk', '--tools', '', '--no-session-persistence',
                          '--input-format', 'text', '--output-format', 'json',
-                         '--model', args.model]
+                         '--model', args.model, '--effort', 'low']
         fallback_trigger = None
         try:
             with tempfile.TemporaryDirectory(prefix='claude-availability-') as probe_cwd:
