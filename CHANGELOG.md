@@ -52,6 +52,31 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ### Changed
 
+- **`full-review`: one full review, then rounds that only verify fixes.**
+  `MAX_ITERATIONS = 10` full re-reviews is replaced by `MAX_ROUNDS = 3`
+  (`--max-rounds=N`): round 1 runs the four gates over the whole diff, later
+  rounds give Codex the iteration history and the fix diff since the SHA it
+  last reviewed. On real PRs, rounds past the third mostly found narrower
+  variants of fixes already made. CI-fix rounds are separate and capped at two.
+- **Plan adherence is part of the review, not a phase of its own.** With a plan
+  and no Implementation Report, round 1 checks the diff against the plan under
+  the architecture gate and lists only what diverged, is missing or was
+  unplanned; the orchestrator posts that as the Implementation Report.
+  `issue-pipeline` no longer runs the separate Codex verification pass or its
+  verify-fix cycles; `drain-issues` still runs its own and passes `--report`.
+- **`issue-pipeline` sizes the issue.** Small issues go straight to the coder,
+  medium ones get a planner, large or risky ones also get the Codex plan review
+  (`--size=small|medium|large`; `--size=large --max-rounds=10` is roughly the
+  old route). A coder that finds a small issue is not small returns
+  `plan_rejected` and the issue reruns as medium.
+- **`issue-pipeline`: no Prompt Enhancement, and the coder may read code.** The
+  Codex pre-analysis ran without seeing the code, right before a planner that
+  investigates it. The coder prompt no longer forbids exploring: the plan's
+  diagnosis and acceptance criteria are the contract, its file list and the
+  context brief are a starting point, and deviations go in the PR body.
+  New issues are created with acceptance criteria taken from the description
+  instead of generic ones.
+
 - **`drain-issues` / `issue-pipeline`: Fable plans and reviews alongside Codex,
   Opus only writes code.** `--plan-model` and `--review-model` now default to
   `fable` (planner; triager of Codex findings via

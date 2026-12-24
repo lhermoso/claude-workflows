@@ -296,23 +296,24 @@ Full pipeline: create an issue (if needed), fix it, create a PR, and self-review
 /issue-pipeline add rate limiting to the API
 /issue-pipeline fix the login timeout when wallet has no positions
 
-# With Codex review loop
-/issue-pipeline 42 --full-review
-/issue-pipeline add dark mode toggle --full-review
+# Force the route instead of letting the pipeline size the issue
+/issue-pipeline 42 --size=small     # coder straight from the issue, then review
+/issue-pipeline 42 --size=large     # planner + Codex plan review, coder, review
 
-# With plan refinement loop before implementation
-/issue-pipeline 42 --plan-review
-
-# Full gauntlet: plan review + Codex review loop
-/issue-pipeline 42 --plan-review --full-review
+# Fast diff review instead of the Claude↔Codex review
+/issue-pipeline 42 --basic-review
 ```
 
 **Options:**
 
 | Flag | Description |
 |------|-------------|
-| `--plan-review` | Redundant — one Codex plan review before implementation is the default (disable with `--no-plan-review`) |
-| `--full-review` | Claude↔Codex iterative review loop after implementation |
+| `--size=small\|medium\|large` | Override the sizing decision. Small: no planner. Medium: planner. Large: planner plus one Codex plan review |
+| `--no-plan-review` | Skip the Codex plan review on a large issue |
+| `--basic-review` | Fast Codex diff review instead of the Claude↔Codex review |
+| `--max-rounds=N` | Review rounds (default 3: one full review, then rounds that only verify fixes) |
+| `--gate=github\|local` | Pick the CI gate policy instead of reading it from the repository's instructions |
+| `--plan-effort=E` / `--code-effort=E` | Effort level of the planner (default `high`) and of the coder and fixer (default `medium`) |
 | `--plan-model=M` | Model for the planner agent (default `fable`) |
 | `--code-model=M` | Model for the coder agent (default `opus`) |
 | `--review-model=M` | Claude model for finding triage and the Codex-primary review fallback (default `fable`) |
@@ -322,26 +323,27 @@ Full pipeline: create an issue (if needed), fix it, create a PR, and self-review
 **How it works:**
 1. **Detects mode:** number → fix existing issue; text → create new issue first
 2. **Creates issue** (if text input): auto-detects type from keywords (bug/feature/enhancement)
-3. **Sharpens the problem statement:** Codex pre-analyzes the issue and produces a precise problem statement (root cause hypothesis, affected files, edge cases, success criteria)
-4. **Planner agent (fable)**: creates worktree → investigates root cause → specifies the failing test → writes `.pair/PLAN.md`
-5. **Plan review** (default; `--no-plan-review` to skip): Codex reviews the plan **once** against the real code — diagnosis and fix side-effects in one pass → the planner absorbs the findings into `.pair/PLAN.md` → hand off. No re-review round
-6. **Coder agent (opus)**: writes the failing test → implements with minimal changes → runs tests + linter → updates changelog → commits → creates PR
-7. **Reviewer (Codex-primary, fable triage/fallback):** plan-adherence Implementation Report, then basic review (default) or Claude↔Codex loop (`--full-review`) — accepted fixes go back to a coder agent
-8. **Merges if safe**, or reports what needs attention
+3. **Sizes the issue:** small (a concrete, local change), medium, or large (risky surface, several components, or unclear root cause). The size picks the route
+4. **Planner agent (fable)**, medium and large: creates worktree → investigates root cause → specifies the failing test → writes `.pair/PLAN.md`
+5. **Plan review**, large only: Codex reviews the plan **once** against the real code — diagnosis and fix side-effects in one pass → the planner absorbs the findings into `.pair/PLAN.md` → hand off. No re-review round
+6. **Coder agent (opus)**: works from the plan, or straight from the issue when it is small → failing test → root-cause fix → tests + linter → changelog → commit → PR. It may read whatever code it needs; it returns `plan_rejected` instead of redesigning
+7. **Review:** `/full-review` on the PR. Round 1 checks requirements, plan adherence, correctness and security, and its adherence result is posted as the Implementation Report. A `fable` triager decides which findings are real, an `opus` fixer applies them, and later rounds only verify the fixes
+8. **Gate:** the repository's required checks, or its declared local gate commands, must be green on the final SHA; then the pipeline reports the result
 
 ---
 
 ### `/full-review`
 
-Claude ↔ Codex review loop. Codex reviews the diff **against the original requirements and the implementation plan**, Claude fixes, repeat until Codex approves; then CI must be green.
+Claude ↔ Codex review. Codex reviews the diff once **against the original requirements and the implementation plan**, Claude fixes, and later rounds only verify the fixes (3 rounds by default); then CI must be green.
 
 ```bash
-/full-review <pr-number> [--plan=<path/to/PLAN.md>] [--report=<path/to/REPORT.md>] [--no-ci-gate]
+/full-review <pr-number> [--plan=<path/to/PLAN.md>] [--report=<path/to/REPORT.md>] [--max-rounds=N] [--gate=github|local] [--no-ci-gate]
 ```
 
 ```bash
 /full-review 123
-/full-review 123 --plan=.pair/PLAN.md --report=.pair/REPORT.md   # what /issue-pipeline and /drain-issues pass
+/full-review 123 --plan=.pair/PLAN.md                            # what /issue-pipeline passes
+/full-review 123 --plan=.pair/PLAN.md --report=.pair/REPORT.md   # what /drain-issues passes
 ```
 
 **Requirements:** [Codex CLI](https://github.com/openai/codex) (`codex`) must be installed.
@@ -351,8 +353,8 @@ Claude ↔ Codex review loop. Codex reviews the diff **against the original requ
 2. Runs `codex exec` (stdin prompt, `workspace-write` sandbox so Codex can run tests; never `codex exec review`) across four gates — correctness, requirements, architecture, security — plus a defect checklist: races, state inconsistencies, DB issues, performance regressions, missing edge cases, missing tests
 3. Every finding is `BLOCKER` / `HIGH` / `MEDIUM` / `LOW`, tagged `[CORRECTNESS]` / `[AC]` / `[ARCH]` / `[SECURITY]`, with file, relevant code, why, reproduction scenario, proposed correction. Codex never edits code
 4. Fixes all `BLOCKER` and `HIGH` findings, commits, and pushes (`MEDIUM`/`LOW` are noted, batched into a follow-up)
-5. Maintains an **iteration history** passed to Codex each round so it won't re-raise fixed/dismissed issues
-6. Repeats until Codex returns `VERDICT: LGTM` or max iterations (10)
+5. With a plan and no Implementation Report, round 1 also checks plan adherence and its result is posted on the PR as the Implementation Report
+6. Later rounds are **verification rounds**: Codex gets the iteration history and checks only the fix diff. Stops at `VERDICT: LGTM` or after 3 rounds (`--max-rounds=N`)
 7. **CI gate:** waits for the PR's checks; required contexts must be green on the final SHA. For a repository whose `CLAUDE.md` says hosted CI is disabled and names its gate commands, runs those commands on the final SHA instead and posts the evidence. A failing check goes back to the fix loop; a check that never ran is `CI_MISSING`, never a pass
 8. Prints a summary with gate status, CI status, AC matrix, and all fixes applied
 
@@ -536,7 +538,8 @@ python3 skills/gh-workflow-suite/scripts/run_review.py --self-test
 
 - **Git worktrees for isolation** — `/fix-issue`, `/quick-fix`, `/batch-issues`, and `/drain-issues` create worktrees so you can work on multiple issues in parallel without conflicts
 - **Full issue context** — Commands fetch the issue body *and all comments* before touching code. Reproduction steps, design decisions, and constraints often live in the thread, not the original description
-- **Plan before building** — plan review is enabled by default: the plan is drafted,
+- **Plan before building** — sized to the issue in `/issue-pipeline` (small issues skip the
+  planner, large ones get the plan review) and always on in `/drain-issues`: the plan is drafted,
   then reviewed once by an independent read-only reviewer that checks diagnosis and
   fix impact against the real code before implementation; the findings are absorbed
   into the plan and coding starts
