@@ -9,6 +9,36 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ## [Unreleased]
 
+### Changed
+
+- **`/drain-issues` is now a Claude Code dynamic workflow.** The command keeps
+  the planning (fetch, dependencies, sizes, waves) and launches
+  `workflows/drain-issues-run.js`, which runs every issue in the background with
+  one subagent per step, each on its own model and effort. What the old prompt
+  described in prose is code now: waves in order, `--max-parallel`, the round
+  limit and the commit a verification round checks, one plan revision after a
+  rejected plan, gates and merges one at a time, the merge conditions and the
+  early-stop rules. The agents follow the role prompts of `issue-pipeline.md`
+  and the phases of `full-review.md` instead of a third copy, so the drain now
+  sizes issues and checks plan adherence inside round 1 like `/issue-pipeline`
+  does. Results stay in the script, so the limit on parallel issues is no longer
+  the context window: `--max-parallel` goes up to 16 (default still 2).
+  New: `--selftest`, `--size`, `--max-rounds`. Not carried over: the
+  Claude-to-Grok writer fallback, because the agents are native subagents.
+- **The previous drain stays as `/drain-issues-legacy`**, unchanged, for
+  sessions without workflow support and for the Grok fallback. It will be
+  removed once the workflow version has drained a real backlog.
+
+### Added
+
+- **`tests/drain_workflow.test.mjs` and `tests/workflow_harness.mjs`.** A
+  stand-in for the workflow runtime runs the drain script with simulated agents:
+  routes by size, the round limit, `REVIEWED_SHA` across rounds, `Needs Léo`,
+  inconclusive reviews, CI fixes, the stop rules, dependencies, concurrency, and
+  that every section the agents are sent to exists in the command files. No
+  model runs. `python3 -m unittest discover -s tests` runs it when `node` is
+  installed.
+
 ### Fixed
 
 - **A writer's result is no longer thrown away over its wrapping.**

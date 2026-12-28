@@ -226,18 +226,18 @@ Process multiple issues in parallel using subagents. Simple parallel execution w
 
 ### `/drain-issues`
 
-Autonomous issue processor — analyzes dependencies between issues, batches independent ones into waves, and repeats until the backlog is empty.
+Autonomous issue processor. The command reads the backlog, works out which issues depend on which, sizes each one and groups them into waves. It then hands the plan to a [Claude Code dynamic workflow](https://code.claude.com/docs/en/workflows), `workflows/drain-issues-run.js`, which runs in the background until the backlog is drained.
 
 ```bash
 /drain-issues                                        # process all open issues
 /drain-issues label:bug                             # only bugs
-/drain-issues label:enhancement --max-parallel=3    # enhancements, 3 at a time
-/drain-issues --dry-run                             # analyze only, don't process
-/drain-issues --no-merge                            # create PRs but don't auto-merge
-/drain-issues --skip-review                         # create PRs without review (faster)
-/drain-issues --full-review                         # Claude↔Codex review loop per PR
-/drain-issues label:bug --full-review --no-merge    # combine flags
+/drain-issues label:enhancement --max-parallel=3    # three issues in flight at once
+/drain-issues --dry-run                             # print the wave plan and stop
+/drain-issues --confirm                             # print the wave plan and wait for a go-ahead
+/drain-issues --no-merge                            # review and gate, leave approved PRs open
+/drain-issues --skip-review                         # open the PRs and stop
 /drain-issues --get-all                             # include issues assigned to others
+/drain-issues --selftest                            # one cheap agent checks that the workflow can run here
 ```
 
 **Options:**
@@ -245,42 +245,31 @@ Autonomous issue processor — analyzes dependencies between issues, batches ind
 | Flag | Default | Description |
 |------|---------|-------------|
 | `label:<name>` | *(none)* | Only process issues with this label |
-| `--max-parallel=N` | `2` | Max concurrent subagents (max 3) |
-| `--dry-run` | `false` | Analyze dependencies and plan waves without executing |
-| `--no-merge` | `false` | Create and review PRs but don't auto-merge |
-| `--skip-review` | `false` | Create PRs without the review phase |
-| `--full-review` | `false` | Use Claude↔Codex review loop instead of basic review |
-| `--get-all` | `false` | Process all open issues regardless of assignment. By default, issues already assigned to someone else are skipped |
-| `--plan-model=M` | `fable` | Model for planner agents (`fable\|opus\|sonnet\|haiku`) |
-| `--code-model=M` | `opus` | Model for coder agents |
-| `--review-model=M` | `fable` | Claude model for finding triage and the read-only fallback of the Codex-primary reviews |
+| `--max-parallel=N` | `2` | Issues in flight at once (1 to 16). Gates and merges always run one at a time |
+| `--dry-run` / `--confirm` | off | Print the wave plan and stop / wait for a go-ahead |
+| `--size=small\|medium\|large` | decided per issue | Force one route for every issue |
+| `--no-plan-review` | off | Skip the Codex plan review that large issues get |
+| `--max-rounds=N` | `3` | Codex rounds per PR: one full review, the rest verify fixes |
+| `--basic-review` / `--skip-review` | off | Fast diff review / no review at all |
+| `--no-merge` | off | Leave approved PRs open |
+| `--gate=github\|local` | from the repository's instructions | Gate policy; the gate cannot be turned off |
+| `--get-all` | off | Include issues assigned to other people |
+| `--plan-model=M` `--code-model=M` `--review-model=M` | `fable` `opus` `fable` | Model aliases per role |
+| `--plan-effort=E` `--code-effort=E` | `high` `medium` | Effort per role |
 
-**Model routing:** planning (root cause, `.pair/PLAN.md`, the single Codex plan review) and the Claude side of reviewing (Codex finding triage, merge decision, read-only fallback of the Codex-primary plan-adherence and basic reviews) run on the **`fable`** alias; code (tests, implementation, review fixes, commits, PRs) runs on the **`opus`** alias — always the latest model of each family, never a pinned id. Planner and reviewer are never downgraded to a smaller model. A planner never implements and a reviewer never edits files; fixes always go back through a coder agent.
+**Who does what:**
 
-**How it works:**
-1. Fetches all open issues (or filtered subset), skipping issues assigned to others (unless `--get-all`)
-2. Analyzes dependencies between issues (explicit `#ref`, shared files, sequential chains)
-3. Groups independent issues into waves
-4. Presents wave plan and waits for confirmation
-5. **Assigns itself** to all issues in the wave before starting work (claims them)
-6. Processes each wave: planner agents (fable) write reviewed plans in worktrees → coder agents (opus) implement and open PRs → Codex-primary reviewers verify, a fable triager triages Codex findings → merge
-7. Cleans up worktrees after each merge
-8. Moves to next wave until all issues are processed
-9. Final summary with merged PRs, failed items, and cleanup commands
+- **The command** (your session) plans: fetch, dependencies, sizes, waves. It launches the workflow once and prints its result.
+- **The script** owns what has to be exact: waves in order, `--max-parallel`, the round limit, which commit a verification round checks, one plan revision after a rejected plan, gates and merges one at a time, what may merge, and when to stop early. Its orchestration is covered by `tests/drain_workflow.test.mjs`, which runs it with simulated agents.
+- **The agents** are Claude Code subagents the script starts with a model and an effort each: planner (`fable`), coder and fixer (`opus`), a driver that runs Codex for each review round, a triager (`fable`), a gate step and a close-out step. They follow the role prompts in `issue-pipeline.md` and the phases of `full-review.md`, so the three commands share one set of instructions.
 
-**Wave example:**
-```
-Wave 1: [#12, #15, #22] — independent issues, run in parallel
-Wave 2: [#18, #28]       — depend on wave 1 results
-Wave 3: [#24]            — depends on #18 from wave 2
-```
+**Per issue:** small issues go straight to a coder; medium issues get a planner; large issues get a planner and one Codex plan review. Then the PR gets one full Codex review and rounds that only verify fixes, the repository gate on the final commit, and a rebase merge. A PR that does not get through is left open with a comment that says why, and its worktree is kept.
 
-**Safety features:**
-- Max 3 parallel agents to prevent context overflow
-- Wave plan printed before any work (`--dry-run` previews it, `--confirm` waits for a go-ahead)
-- Auto-stop on >50% failure rate
-- Worktree isolation (no conflicts between parallel fixes)
-- No force git operations
+**The drain stops before the next wave** when the gate never ran on any PR of a wave, or when at least two issues and more than half of a wave did not get through. An issue whose dependency did not merge is skipped.
+
+**Before leaving it unattended:** run it in a session that does not ask before commands (auto mode, or allow rules for `git`, `gh`, `codex`, `python3` and the repository's test commands), because the run pauses at a permission prompt. In an interactive terminal session a run that hits the usage limit waits for the reset and continues by itself.
+
+**`/drain-issues-legacy`** is the previous prompt-driven version. It needs no workflow support and keeps the Claude-to-Grok writer fallback; it will be removed once the workflow version has drained a real backlog.
 
 ---
 
@@ -343,7 +332,7 @@ Claude ↔ Codex review. Codex reviews the diff once **against the original requ
 ```bash
 /full-review 123
 /full-review 123 --plan=.pair/PLAN.md                            # what /issue-pipeline passes
-/full-review 123 --plan=.pair/PLAN.md --report=.pair/REPORT.md   # what /drain-issues passes
+/full-review 123 --plan=.pair/PLAN.md --report=.pair/REPORT.md   # what /drain-issues-legacy passes
 ```
 
 **Requirements:** [Codex CLI](https://github.com/openai/codex) (`codex`) must be installed.
@@ -464,7 +453,7 @@ the Claude-to-Grok fallback described below.
 
 ## Legacy commands: Claude → Grok writers
 
-The root `/full-review`, `/issue-pipeline`, and `/drain-issues` commands now
+The root `/full-review`, `/issue-pipeline`, and `/drain-issues-legacy` commands
 explicitly dispatch every writer through `run_legacy_agent.py`: full-review's
 fixer; pipeline/drain planners, coders, and all repair/improvement/CI-fix rounds.
 The three command files load the [dispatch contract](skills/gh-workflow-suite/references/legacy-provider-routing.md).
@@ -539,7 +528,7 @@ python3 skills/gh-workflow-suite/scripts/run_review.py --self-test
 - **Git worktrees for isolation** — `/fix-issue`, `/quick-fix`, `/batch-issues`, and `/drain-issues` create worktrees so you can work on multiple issues in parallel without conflicts
 - **Full issue context** — Commands fetch the issue body *and all comments* before touching code. Reproduction steps, design decisions, and constraints often live in the thread, not the original description
 - **Plan before building** — sized to the issue in `/issue-pipeline` (small issues skip the
-  planner, large ones get the plan review) and always on in `/drain-issues`: the plan is drafted,
+  planner, large ones get the plan review), in `/issue-pipeline` and `/drain-issues` alike: the plan is drafted,
   then reviewed once by an independent read-only reviewer that checks diagnosis and
   fix impact against the real code before implementation; the findings are absorbed
   into the plan and coding starts
