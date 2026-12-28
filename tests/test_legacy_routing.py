@@ -48,7 +48,10 @@ if mode == 'invalid': print('bad json'); sys.exit(0)
 value = dict(status='success', phase=phase)
 if mode == 'bad_status': value['status'] = []
 if {provider!r} == 'Claude':
-    value = dict(type='result', subtype='success', is_error=False, result=None if mode=='null' else json.dumps(value))
+    text = json.dumps(value)
+    if mode == 'fenced': text = 'Plan written. {{"note": "not the answer"}}' + chr(10) + chr(96)*3 + 'json' + chr(10) + json.dumps(dict(value, nested=dict(status='failed')), indent=2) + chr(10) + chr(96)*3 + chr(10) + 'Done.'
+    if mode == 'prose': text = 'All done, no JSON here.'
+    value = dict(type='result', subtype='success', is_error=False, result=None if mode=='null' else text)
 print(json.dumps(value))
 ''')
             binary.chmod(0o755)
@@ -164,6 +167,16 @@ print(json.dumps(value))
                 metadata=json.loads(self.output.with_suffix('.json.meta.json').read_text())
                 self.assertEqual(metadata['provider'],'Claude')
                 self.assertEqual(len(metadata['attempts']),2)
+
+    def test_role_json_wrapped_in_fence_and_prose_is_accepted(self):
+        self.assertEqual(self.invoke({'CLAUDE_TASK': 'fenced'}, role='planner'), 0)
+        result = json.loads(self.output.read_text())
+        self.assertEqual((result['status'], result['phase']), ('success', 'task'))
+        self.assertEqual(result['nested'], {'status': 'failed'})
+
+    def test_reply_without_role_json_still_fails(self):
+        self.assertEqual(self.invoke({'CLAUDE_TASK': 'prose'}), 5)
+        self.assertEqual(json.loads(self.output.read_text()), {'status': 'failed'})
 
     def test_existing_output_blocks_repeat(self):
         self.assertEqual(self.invoke(),0)

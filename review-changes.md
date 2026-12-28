@@ -11,16 +11,16 @@ Current git status:
 !`git status --short`
 
 Default branch:
-!`git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' || echo "main"`
+!`git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' | grep . || echo "main"`
 
 Current branch:
 !`git branch --show-current`
 
 Files changed (vs default branch or last commit):
-!`git diff --name-only $(git merge-base HEAD $(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' || echo "main")) 2>/dev/null || git diff --name-only HEAD~1 2>/dev/null || git diff --name-only --cached`
+!`git diff --name-only $(git merge-base HEAD $(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' | grep . || echo "main")) 2>/dev/null || git diff --name-only HEAD~1 2>/dev/null || git diff --name-only --cached`
 
 Recent commits on this branch:
-!`git log --oneline $(git merge-base HEAD $(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' || echo "main"))..HEAD 2>/dev/null || git log --oneline -5`
+!`git log --oneline $(git merge-base HEAD $(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' | grep . || echo "main"))..HEAD 2>/dev/null || git log --oneline -5`
 
 ## Your Task
 

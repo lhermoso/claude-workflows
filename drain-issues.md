@@ -234,7 +234,7 @@ Launch N planner runners (`run_legacy_agent.py --role planner --model fable`), w
 Each planner receives:
 "Plan the fix for issue #XX. You are the PLANNER — do not implement anything, do not write production code, do not commit. Your deliverable is a reviewed plan.
 
-- Detect default branch: git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' || echo 'main'
+- Detect default branch: git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' | grep . || echo 'main'
 - Create worktree ../fix-XX-<short-desc> from origin/<default-branch>
 - Fetch the full issue including all comments: `gh issue view XX --json number,title,body,labels,comments`
 - Read the issue body AND all comments — comments often contain reproduction steps, clarifications, or constraints that are critical to the correct solution

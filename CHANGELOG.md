@@ -11,6 +11,22 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ### Fixed
 
+- **A writer's result is no longer thrown away over its wrapping.**
+  `run_legacy_agent.py` required the reply to be nothing but the role's JSON
+  object, so a planner that finished its work and answered with the object
+  inside a code fence, or with a sentence around it, was recorded as
+  `{"status": "failed"}` (exit 5). The runner now takes the last top-level JSON
+  object in the reply that carries a valid `status`; a reply with none still
+  fails. Found by the first end-to-end sandbox run.
+- **The default-branch fallback fires.** `git symbolic-ref … | sed … || echo main`
+  never reached the fallback, because `sed` exits 0 on empty input; a clone
+  without `origin/HEAD` got an empty branch name. All commands now pipe through
+  `grep .` first.
+- **Gaps the end-to-end run exposed in `issue-pipeline`.** The coder is told to
+  open the PR body with `## Summary`, which the review reads as the PR's intent;
+  the triager's effort and timeout are stated; a Codex `BLOCKED` verdict is
+  confirmed by the triager before anything is recorded under `Needs Léo`, and
+  `full-review.md` says the same.
 - **Writers no longer run blind to the repository's rules or at an unstated
   effort.** `run_legacy_agent.py` launched planner, coder and fixer with
   `--safe-mode`, which skips `CLAUDE.md`, hooks and settings, and with no
@@ -103,6 +119,12 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ### Added
 
+- **`tests/e2e/`: a disposable sandbox for end-to-end runs.**
+  `setup_sandbox.sh` creates a private throwaway repository with a small issue,
+  a large issue and (via `add_review_case.sh`) a pull request that breaks three
+  of its four acceptance criteria, so `/issue-pipeline` and the fix and
+  verification rounds of `/full-review` can be exercised without touching a real
+  project.
 - Legacy full-review, issue-pipeline and drain-issues writer dispatch through a
   Claude-primary/Grok-fallback runner, including planners, fixes and improvement
   rounds. A constant tool-free preflight permits structured auth/quota/API

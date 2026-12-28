@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Create a private throwaway GitHub repository with two issues, as a target for
-# an end-to-end run of /issue-pipeline. Nothing is overwritten: the script
+# Create a private throwaway GitHub repository with two issues and one pull
+# request with seeded defects, as a target for end-to-end runs of
+# /issue-pipeline and /full-review. Nothing is overwritten: the script
 # stops if the repository or the local folder already exists.
 #
 #   tests/e2e/setup_sandbox.sh [repo-name]      default: workflows-sandbox
@@ -47,6 +48,8 @@ gh repo create "$OWNER/$NAME" --private --source . --push \
 for file in "$HERE"/issues/*.txt; do
   gh issue create --title "$(head -n 1 "$file")" --body "$(tail -n +2 "$file")"
 done
+
+"$HERE/add_review_case.sh"
 
 cat <<EOF
 

@@ -8,6 +8,6 @@ We have not found where the extra sends come from. It may be the limiter, the se
 ## Acceptance Criteria
 
 - [ ] With one `RateLimiter(limit=N)` shared by several threads that call it at the same time, no more than N calls are allowed inside one window
-- [ ] `Sender.send_all` never delivers more than the limit inside one window, whatever the number of workers
+- [ ] `Sender.send_all` never reports more sent messages than the limiter admitted, and the limiter never admits more than N inside one window, whatever the number of workers
 - [ ] Single-thread behavior of `RateLimiter` and `Sender` is unchanged
 - [ ] No new dependencies
