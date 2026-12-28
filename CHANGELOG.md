@@ -22,6 +22,16 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
   never reached the fallback, because `sed` exits 0 on empty input; a clone
   without `origin/HEAD` got an empty branch name. All commands now pipe through
   `grep .` first.
+- **`/full-review` refuses to start on a dirty working tree.** After each
+  review the loop reverts uncommitted changes, assuming Codex left them, and
+  `gh pr checkout` carries local changes along; run in a clone with work in
+  progress, that would have deleted it. Phase 0 now stops and lists the dirty
+  paths. The run also returns the clone to the branch it started on.
+- **A verification round can no longer check an empty diff.** `REVIEWED_SHA`
+  is updated only after the round's prompt is written. The final summary says
+  how to carry the round 1 coverage matrix and checklist through verification
+  rounds, the follow-up issue drops items the fixes already resolved, and the
+  local gate names the checkout it runs in.
 - **Gaps the end-to-end run exposed in `issue-pipeline`.** The coder is told to
   open the PR body with `## Summary`, which the review reads as the PR's intent;
   the triager's effort and timeout are stated; a Codex `BLOCKED` verdict is

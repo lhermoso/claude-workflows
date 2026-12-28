@@ -84,8 +84,16 @@ Codex reviews tend to drift: a fix for "X is too weak" is answered with "X' is s
 ```bash
 PR_NUMBER=$(printf '%s' "$ARGUMENTS" | awk '{print $1}')
 gh pr view "$PR_NUMBER" --json title,body,headRefName,baseRefName,files
+if [ -n "$(git status --porcelain)" ]; then
+  echo "Working tree is not clean — commit or stash first." >&2
+  git status --porcelain >&2
+  exit 1
+fi
+START_REF=$(git symbolic-ref --short -q HEAD || git rev-parse HEAD)
 gh pr checkout "$PR_NUMBER"
 ```
+
+The clean-tree check is a hard stop, not a formality: `gh pr checkout` carries local changes onto the PR branch, and after every review this loop reverts whatever is uncommitted on the assumption that Codex left it. On a dirty tree that would delete the user's own work. Report the dirty paths and end the run; never stash or discard them yourself.
 
 2. Determine and fetch the base branch:
 
@@ -344,7 +352,7 @@ OUTPUT CONTRACT
 - Use LGTM only when every FIXED entry is RESOLVED and the fix diff adds no BLOCKER/HIGH finding.
 ```
 
-Write the assembled prompt to a file and run it through the **watchdog runner** below, with `REVIEWED_SHA=$(git rev-parse HEAD)` recorded first. Capture stdout and stderr; parse the captured JSONL.
+Assemble the prompt first and write it to a file: a verification prompt carries the `REVIEWED_SHA` of the *previous* Codex run, so `git diff $REVIEWED_SHA..HEAD` is the fix diff. Only after the prompt is written, set `REVIEWED_SHA=$(git rev-parse HEAD)` — the commit this run reviews — and run the prompt through the **watchdog runner** below. Updating `REVIEWED_SHA` before the prompt is built makes the fix diff empty and the round verifies nothing. Capture stdout and stderr; parse the captured JSONL.
 
 **Why `workspace-write` and a writable `TMPDIR`.** Under `-s read-only` the sandbox denies every temp directory, so the `gh-workflow-suite` gateway self-test fails (`No usable temporary directory found`), that skill fails closed to `VERDICT: BLOCKED` with zero findings, and Codex cannot run a single test. `workspace-write` with a writable `TMPDIR` fixes both. It does not mean Codex edits your code: the prompt is read-and-report, and after every run `git status --porcelain` must be empty. If Codex left edits, the runner reverts them; note it in the iteration history.
 
@@ -487,7 +495,7 @@ For each `BLOCKER` and `HIGH` finding, first classify it:
 - **Scope expansion** of a *correctness/smell* finding (fix requires editing untouched files or restructuring unrelated code): **dismiss** as out-of-scope. Record in history with a one-line follow-up note. Do not fix.
 - **Genuine new correctness bug on a realistic path**: fix it.
 
-`MEDIUM`/`LOW` findings: never fix in-loop. Record them as `NOTED` and open a single follow-up issue for them at the end.
+`MEDIUM`/`LOW` findings: never fix in-loop. Record them as `NOTED` and open a single follow-up issue for them at the end. Leave out of that issue whatever the accepted fixes already resolved along the way; when nothing is left, open no issue.
 
 Send the accepted findings and the following instructions as a private prompt
 to `run_legacy_agent.py --role fixer --model opus` per the mandatory dispatch
@@ -556,7 +564,7 @@ A PR that merely reports zero checks never selects `local` by itself: under `git
 **`local` policy.** The orchestrator runs the gate itself; it never accepts a coder's or Codex's report of having run it.
 
 1. Take the commands the repository's instructions require for the surfaces this diff touches (for example a universal gate plus a platform gate when that platform's files changed).
-2. In the PR worktree, confirm `git status --porcelain` is empty and `git rev-parse HEAD` equals the pushed PR head. Run each command there, as a background Bash command when it can outlive the foreground limit.
+2. In the checkout of the PR branch (the pipeline's worktree, or this clone when `/full-review` runs on its own), confirm `git status --porcelain` is empty and `git rev-parse HEAD` equals the pushed PR head. Run each command there, as a background Bash command when it can outlive the foreground limit.
 3. Every command exits 0 → `CI_GREEN`. Any command exits nonzero → `CI_FAILED: <command>`; the failing output is the job log for the `[BLOCKER][CI]` finding. A command that cannot run (missing tool, service, simulator, credentials) → `CI_MISSING: <command>`.
 4. Post one PR comment with the evidence: head SHA, each command, its exit code and the last lines of its output. If the head changes afterwards, the evidence is void and the gate runs again.
 
@@ -633,10 +641,10 @@ Gate status:
 - CI:           GREEN (<checks> | local: <commands> @ <sha>) / FAILED (<checks>) / MISSING (<contexts>) / SKIPPED (--no-ci-gate)
 
 AC Coverage Matrix (final):
-[paste the matrix from the last review]
+[the round 1 matrix; verification rounds do not produce a new one, so update each line a fix touched from the `## Fix Verification` results and mark it "(verified in round N)"; a line whose fix was pushed after the last Codex run is "(fix unverified)"]
 
 Defect Checklist (final):
-[paste the checklist lines from the last review]
+[the round 1 checklist lines, updated the same way]
 
 Review History:
 - Round 1 (full): [summary]
@@ -656,6 +664,8 @@ Follow-up issue opened (if any):
 - #K: [NOTED findings batched]
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
+
+Then put the checkout back where the run found it: `git checkout "$START_REF"`. Inside a pipeline worktree that is the PR branch itself, so nothing moves.
 
 ## Important Notes
 
