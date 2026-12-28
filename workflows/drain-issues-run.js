@@ -301,6 +301,7 @@ function codePrompt(issue, plan, claim) {
       'Use the "medium or large issue" block of that prompt.',
       `Planner worktree: ${plan.worktree}`,
       `Concerns the plan review left open: ${plan.unresolved && plan.unresolved.length ? plan.unresolved.join(' | ') : 'none'}`,
+      `Other PRs of this run may have merged while the plan was written. Before your first edit run \`git fetch origin\`, and if the branch has no commit of its own yet, bring it to the current base with \`git merge --ff-only origin/${config.base}\`. If the plan no longer fits the code after that, that is plan_rejected, not something to work around.`,
     )
   } else {
     lines.push('', 'Use the "small issue" block of that prompt. Run `git fetch origin` before creating the worktree.')

@@ -422,6 +422,13 @@ test('a rebase that needs a person, or keeps conflicting, holds the PR with a co
   assert.equal(only(redGate, 'rebase').length, 1)
 })
 
+test('a coder that follows a plan starts from the current base', async () => {
+  const r = await run([[issue(1, { size: 'small' }), issue(2)]], {})
+  const [small, planned] = [1, 2].map(n => only(r, 'code').find(c => issueOf(c.label) === n))
+  assert.match(planned.prompt, /git merge --ff-only origin\/main/)
+  assert.doesNotMatch(small.prompt, /--ff-only/, 'a small issue creates its worktree from a fresh fetch')
+})
+
 test('every agent is told to keep its temporary files apart from the other issues', async () => {
   const r = await run([[issue(1), issue(2, { size: 'large' })]], {}, { review: [CHANGES('s1', finding('r1-1'))] })
   assert.ok(r.calls.length >= 12)

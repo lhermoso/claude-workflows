@@ -46,17 +46,25 @@ CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 claude -p "/drain-issues" \
   --add-dir ~/.claude/commands --permission-mode auto --max-budget-usd 15 --output-format json < /dev/null
 ```
 
-First real run (2026-12-28, Claude Code 2.1.358): selftest ok; both issues MERGED,
-one Codex round each, local gate green; 9 agents, 12 minutes, about US$ 7 for the
-drain (Claude only). The two issues ran one after the other, because the plan put
-them in two waves over `CHANGELOG.md`, and Codex approved both in round 1. So that
-run did not exercise two issues in flight, the triager, the fixer, a verification
-round or the rebase step.
+Real runs so far (2026-12-28, Claude Code 2.1.358), both with every issue MERGED,
+one Codex round each, local gate green, 9 agents, 12 minutes, about US$ 7 (Claude
+only):
+
+- Run 1 put the issues in two waves over `CHANGELOG.md` (since fixed) and found
+  two review drivers writing to the same scratch path (since fixed).
+- Run 2 had both issues in one wave. The planner of issue 2 overlapped all of
+  issue 1, temporary files were unique, and the base checkout was fast-forwarded.
+  Issue 1 merged before the coder of issue 2 started, so nothing conflicted.
+
+Not exercised by either run: two coders or two reviews at once, the queue of gates
+and merges under contention, the triager, the fixer, a verification round, and the
+rebase step. Two small issues in one wave would cover the first, the second and
+the last of these.
 
 What to check on a drain:
 
 - The args the command built: both issues in one wave (both add a changelog line, which is not a collision), issue 1 `small`, issue 2 `large`.
 - `/workflows`, or the run's records under `~/.claude/projects/`: one agent per step, planner on `fable`, the rest on `opus`.
 - Review drivers of different issues did not write to the same temporary path.
-- Gates and merges did not overlap. The second merge conflicts on `CHANGELOG.md`: a rebase step, a second gate, then the merge.
+- Gates and merges did not overlap. If the second merge conflicts on `CHANGELOG.md`: a rebase step, a second gate, then the merge.
 - No worktree or branch left behind for merged PRs; a held PR keeps its worktree and has a comment that says why.
