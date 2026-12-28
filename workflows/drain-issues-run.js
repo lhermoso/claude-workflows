@@ -31,6 +31,7 @@ export const meta = {
 const SIZES = ['small', 'medium', 'large']
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 const MAX_CI_FIX_ROUNDS = 2
+const MAX_REBASE_ROUNDS = 2
 const SUCCESS = ['MERGED', 'APPROVED', 'PR_OPEN']
 
 function fail(message) {
@@ -225,10 +226,18 @@ const GATE_SCHEMA = object({
 
 const FINAL_SCHEMA = object({
   merged: { type: 'boolean' },
+  conflict: { type: 'boolean' },
   merge_sha: text,
   follow_up_issue: { type: 'integer' },
   reason: text,
 }, ['merged'])
+
+const REBASE_SCHEMA = object({
+  status: { type: 'string', enum: ['rebased', 'failed'] },
+  head_sha: text,
+  resolved: list(text),
+  reason: text,
+}, ['status'])
 
 const SELFTEST_SCHEMA = object({
   cwd: text,
@@ -248,6 +257,7 @@ const HEADER = [
   'never ask a question and never wait for a person. Do this step and only this step; other agents do the rest.',
   'You are the role described below. Do not launch run_legacy_agent.py, `claude`, or any other agent to do it for you.',
   `The scope rule at the top of ${pipelineDoc} applies to everything you do.`,
+  'Agents for other issues run at the same time and share this session\'s scratch folder and the system temp folder. Create every temporary file or folder with `mktemp`, so its name is yours alone; never write to a fixed name there, such as `r1/` or `run.sh`.',
   'An earlier attempt at this step may have been interrupted. Before anything that must not happen twice (creating a worktree, opening a PR, pushing a commit, posting a comment, merging), check whether it is already done and go on from there.',
   'Report through the structured output of this step, not through JSON in your reply.',
 ].join('\n')
@@ -401,17 +411,25 @@ function finalPrompt(issue, state, outcome) {
     `ROLE: close out PR #${state.pr} (issue #${issue.number}). Outcome of the run for this PR: ${outcome.status}${outcome.reason ? ' — ' + outcome.reason : ''}.`,
     `Work from the repository checkout, not from the worktree ${state.worktree}.`,
     '',
-    '1. Follow-up issue. These findings were noted and not fixed:',
-    noted,
-    `   If any is still true at the PR head, open ONE issue for them, titled "[Follow-up] <summary> (from PR #${state.pr})". Leave out what the fixes already resolved. None left: open no issue.`,
   ]
+  if (state.closeOuts) {
+    lines.push('1. Follow-up issue: an earlier close-out step of this run already handled it. Open none.')
+  } else {
+    lines.push(
+      '1. Follow-up issue. These findings were noted and not fixed:',
+      noted,
+      `   If any is still true at the PR head, open ONE issue for them, titled "[Follow-up] <summary> (from PR #${state.pr})". Leave out what the fixes already resolved. None left: open no issue.`,
+    )
+  }
   if (outcome.status === 'APPROVED' && config.merge) {
     lines.push(
       `2. Merge. The gate was green on ${state.gateSha}. Confirm the PR head is still that commit; if it moved, merge nothing and report why.`,
-      `   Leave a comment review (a self-authored PR cannot be approved): gh pr review ${state.pr} --comment --body "Review passed: requirements covered, plan followed, no blocking findings, gate green on ${state.gateSha}"`,
+      `   Leave a comment review (a self-authored PR cannot be approved): gh pr review ${state.pr} --comment --body "Review passed: requirements covered, ${state.hasPlan ? 'plan followed, ' : ''}no blocking findings, gate green on ${state.gateSha}"`,
       `   Then: gh pr merge ${state.pr} --rebase --delete-branch`,
-      '   If GitHub refuses only because an approval is missing, the PR is self-authored and you have admin rights, retry once with --admin. --admin is for the approval requirement alone: never use it past a failing or missing check, a conflict, or any other refusal. For any other refusal, force nothing, leave a comment with the reason, and report merged=false.',
-      `3. After a successful merge: git worktree remove ${state.worktree} ; git worktree prune ; git fetch origin --prune`,
+      '   If GitHub refuses only because an approval is missing, the PR is self-authored and you have admin rights, retry once with --admin. --admin is for the approval requirement alone: never use it past a failing or missing check, a conflict, or any other refusal.',
+      `   If GitHub refuses because the branch conflicts with ${config.base} (another PR of this run merged first), force nothing and post nothing: report merged=false and conflict=true. Another step rebases the branch.`,
+      '   For any other refusal, force nothing, leave a comment with the reason, and report merged=false and conflict=false.',
+      `3. After a successful merge: remove the worktree ${state.worktree} if it still exists (git worktree remove), then git worktree prune ; git fetch origin --prune. If the repository checkout is on ${config.base} with a clean tree, fast-forward it: git merge --ff-only origin/${config.base}.`,
     )
   } else if (outcome.status === 'APPROVED') {
     lines.push(`2. Do not merge: the run was started with --no-merge. Comment on the PR: "Review passed and gate green on ${state.gateSha}. Left open: the drain ran with --no-merge." Keep the worktree.`)
@@ -422,8 +440,22 @@ function finalPrompt(issue, state, outcome) {
       '   For CI_MISSING, name the checks or gate commands that never ran and say that a check that did not run is not a pass. Never use --admin and never touch branch protection. Keep the worktree: whoever picks the PR up needs `.pair/`.',
     )
   }
-  lines.push('', 'Report: merged, merge_sha when merged, follow_up_issue (0 when none), and reason when you did not merge.')
+  lines.push('', 'Report: merged, conflict, merge_sha when merged, follow_up_issue (0 when none), and reason when you did not merge.')
   return lines.join('\n')
+}
+
+function rebasePrompt(issue, state, attempt) {
+  return [
+    HEADER,
+    '',
+    `ROLE: rebase PR #${state.pr} (issue #${issue.number}), attempt ${attempt}. The PR passed review and the gate, but another PR of this run merged first and GitHub now reports a conflict with ${config.base}.`,
+    `Work in the worktree ${state.worktree}, on the PR branch. Run: git fetch origin ; git rebase origin/${config.base}`,
+    'Resolve a conflict only when both sides stay whole: two entries added to the same changelog section, two items added to the same list, two imports or exports added side by side. Keep both, in the order the file uses.',
+    'If any conflict needs a choice between two versions of the same code, or a change to logic, resolve nothing: run `git rebase --abort` and report failed with the paths. That conflict is for a person.',
+    'After a clean rebase run the tests, then push with `git push --force-with-lease`. This is the one place a force push is allowed, and only with the lease, only on this PR branch.',
+    '',
+    'Report: status, head_sha after the push, the paths you resolved, and the reason when you failed.',
+  ].join('\n')
 }
 
 function describe(d) {
@@ -648,13 +680,42 @@ async function runIssue(issue, exclusive) {
   result.rounds = state.rounds
   result.report = state.report
   result.needs_leo = state.needsLeo
-  result.gate = state.gate ? `${state.gate.result}${state.gate.policy ? ' (' + state.gate.policy + ')' : ''} @ ${state.gate.sha || '?'}` : 'not run'
+  const gateText = () => state.gate ? `${state.gate.result}${state.gate.policy ? ' (' + state.gate.policy + ')' : ''} @ ${state.gate.sha || '?'}` : 'not run'
+  const closeOut = async () => {
+    const merging = outcome.status === 'APPROVED' && config.merge
+    const done = await exclusive(() => step(finalPrompt(issue, state, outcome), {
+      label: `${tag} PR #${state.pr} ${merging ? 'merge' : 'close out'}${state.closeOuts ? ' (' + (state.closeOuts + 1) + ')' : ''}`, phase: 'Gate and merge', schema: FINAL_SCHEMA,
+      model: config.models.ops, effort: config.efforts.ops,
+    }))
+    state.closeOuts = (state.closeOuts || 0) + 1
+    if (done.ok && done.value.follow_up_issue) result.follow_up_issue = done.value.follow_up_issue
+    return done
+  }
 
-  const closed = await exclusive(() => step(finalPrompt(issue, state, outcome), {
-    label: `${tag} PR #${state.pr} ${outcome.status === 'APPROVED' && config.merge ? 'merge' : 'close out'}`, phase: 'Gate and merge', schema: FINAL_SCHEMA,
-    model: config.models.ops, effort: config.efforts.ops,
-  }))
-  if (closed.ok) result.follow_up_issue = closed.value.follow_up_issue || 0
+  let closed = await closeOut()
+  // Another PR of the run merged first and this one now conflicts with the base:
+  // rebase it, gate the new head, and try the merge again.
+  for (let rebases = 1; outcome.status === 'APPROVED' && config.merge && closed.ok && !closed.value.merged && closed.value.conflict; rebases++) {
+    if (rebases > MAX_REBASE_ROUNDS) {
+      outcome = { status: 'MERGE_FAILED', reason: `still conflicts with ${config.base} after ${MAX_REBASE_ROUNDS} rebases` }
+    } else {
+      const rebased = await step(rebasePrompt(issue, state, rebases), {
+        label: `${tag} PR #${state.pr} rebase ${rebases}`, phase: 'Gate and merge', schema: REBASE_SCHEMA,
+        model: config.models.code, effort: config.efforts.code,
+      })
+      if (rebased.ok && rebased.value.status === 'rebased') {
+        result.rebases = rebases
+        outcome = await gateLoop(issue, state, exclusive)
+        if (outcome.next) outcome = { status: outcome.status, reason: outcome.reason }
+        result.rounds = state.rounds
+      } else {
+        outcome = { status: 'MERGE_FAILED', reason: `conflicts with ${config.base} and was not rebased: ` + (rebased.ok ? rebased.value.reason || 'the conflict needs a person' : rebased.error) }
+      }
+    }
+    closed = await closeOut()
+  }
+  result.gate = gateText()
+
   if (outcome.status !== 'APPROVED') {
     result.status = outcome.status
     result.reason = outcome.reason || ''
@@ -681,7 +742,9 @@ if (config.selftest) {
     '- codex_available: whether `codex --version` succeeds',
     '- notes: anything that failed, in one line each',
   ].join('\n'), { label: 'launch check', phase: 'Plan', schema: SELFTEST_SCHEMA, model: config.models.ops, effort: 'low' })
-  return { selftest: true, ok: checked.ok, result: checked.ok ? checked.value : null, error: checked.ok ? '' : checked.error }
+  const v = checked.ok ? checked.value : {}
+  const ready = checked.ok && v.is_git_repository === true && v.manuals_readable === true && v.gh_authenticated === true && v.codex_available === true
+  return { selftest: true, ok: ready, launched: checked.ok, result: checked.ok ? checked.value : null, error: checked.ok ? '' : checked.error }
 }
 
 const exclusive = serial()

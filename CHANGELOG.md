@@ -23,7 +23,9 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
   sizes issues and checks plan adherence inside round 1 like `/issue-pipeline`
   does. Results stay in the script, so the limit on parallel issues is no longer
   the context window: `--max-parallel` goes up to 16 (default still 2).
-  New: `--selftest`, `--size`, `--max-rounds`. Not carried over: the
+  A PR that conflicts with the base because another PR of the run merged first
+  is rebased (only conflicts where both sides stay whole), gated again and
+  merged. New: `--selftest`, `--size`, `--max-rounds`. Not carried over: the
   Claude-to-Grok writer fallback, because the agents are native subagents.
 - **The previous drain stays as `/drain-issues-legacy`**, unchanged, for
   sessions without workflow support and for the Grok fallback. It will be
@@ -36,7 +38,8 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
   routes by size, the round limit, `REVIEWED_SHA` across rounds, `Needs Léo`,
   inconclusive reviews, CI fixes, the stop rules, dependencies, concurrency, and
   that every section the agents are sent to exists in the command files. No
-  model runs. `python3 -m unittest discover -s tests` runs it when `node` is
+  model runs. `tests/e2e/README.txt` has the real run: a sandbox with two
+  issues, drained headless. `python3 -m unittest discover -s tests` runs it when `node` is
   installed.
 
 ### Fixed

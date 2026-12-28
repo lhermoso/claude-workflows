@@ -23,7 +23,8 @@ const kindOf = label => {
   if (/ review /.test(label)) return 'review'
   if (/ triage /.test(label)) return 'triage'
   if (/ fix /.test(label)) return 'fix'
-  if (/ (merge|close out)$/.test(label)) return 'final'
+  if (/ rebase \d+$/.test(label)) return 'rebase'
+  if (/ (merge|close out)( \(\d+\))?$/.test(label)) return 'final'
   return 'other'
 }
 const issueOf = label => Number(/^#(\d+)/.exec(label)[1])
@@ -44,7 +45,8 @@ function players(over = {}) {
     fix: () => ({ status: 'success', head_sha: 'sha-fix' }),
     cifix: () => ({ status: 'success', head_sha: 'sha-cifix' }),
     gate: () => ({ result: 'CI_GREEN', policy: 'local', sha: 'sha-gate', detail: 'make preflight: 0' }),
-    final: c => ({ merged: / merge$/.test(c.label), merge_sha: 'sha-merge', follow_up_issue: 0 }),
+    final: c => ({ merged: / merge( \(\d+\))?$/.test(c.label), conflict: false, merge_sha: 'sha-merge', follow_up_issue: 0 }),
+    rebase: () => ({ status: 'rebased', head_sha: 'sha-rebased', resolved: ['CHANGELOG.md'] }),
   }
   return call => {
     const kind = kindOf(call.label)
@@ -379,7 +381,57 @@ test('a bad plan is refused before any agent starts', async () => {
   await bad(args([[issue(1)]], { review: 'thorough' }), /options\.review/)
 })
 
+test('a PR that conflicts after another merge is rebased, gated again and merged', async () => {
+  const conflict = { merged: false, conflict: true, follow_up_issue: 77 }
+  const r = await run([[issue(1, { size: 'small' })]], {}, { final: [conflict], gate: [undefined, { result: 'CI_GREEN', policy: 'local', sha: 'sha-rebased' }].map(g => g || { result: 'CI_GREEN', policy: 'local', sha: 'sha-gate' }) })
+  assert.deepEqual(kinds(r), ['code', 'review', 'gate', 'final', 'rebase', 'gate', 'final'])
+  const one = resultOf(r, 1)
+  assert.equal(one.status, 'MERGED')
+  assert.equal(one.rebases, 1)
+  assert.equal(one.follow_up_issue, 77)
+  assert.match(one.gate, /sha-rebased/)
+  const [first, second] = only(r, 'final')
+  assert.match(first.prompt, /report merged=false and conflict=true/)
+  assert.match(first.prompt, /Follow-up issue\. These findings/)
+  assert.match(second.prompt, /already handled it\. Open none/)
+  assert.match(second.prompt, /gate green on sha-rebased/)
+  assert.doesNotMatch(first.prompt, /plan followed/, 'a small issue has no plan to follow')
+  assert.match(only(r, 'rebase')[0].prompt, /git rebase origin\/main/)
+  assert.equal(only(r, 'rebase')[0].opts.model, 'opus')
+
+  const planned = await run([[issue(2)]], {})
+  assert.match(only(planned, 'final')[0].prompt, /plan followed/)
+})
+
+test('a rebase that needs a person, or keeps conflicting, holds the PR with a comment', async () => {
+  const conflict = { merged: false, conflict: true }
+  const failed = await run([[issue(1)]], {}, { final: [conflict], rebase: { status: 'failed', reason: 'both sides rewrote limiter.py' } })
+  assert.deepEqual(kinds(failed).slice(-3), ['final', 'rebase', 'final'])
+  assert.equal(resultOf(failed, 1).status, 'MERGE_FAILED')
+  assert.match(resultOf(failed, 1).reason, /both sides rewrote limiter\.py/)
+  assert.match(only(failed, 'final')[1].label, /close out/)
+  assert.match(only(failed, 'final')[1].prompt, /Do not merge\. Leave one comment/)
+
+  const again = await run([[issue(1)]], {}, { final: [conflict, conflict, conflict] })
+  assert.equal(only(again, 'rebase').length, 2)
+  assert.equal(resultOf(again, 1).status, 'MERGE_FAILED')
+  assert.match(resultOf(again, 1).reason, /after 2 rebases/)
+
+  const redGate = await run([[issue(1)]], {}, { final: [conflict], gate: [undefined, { result: 'CI_MISSING', sha: 'x', detail: 'make preflight never ran' }].map(g => g || { result: 'CI_GREEN', policy: 'local', sha: 'sha-gate' }) })
+  assert.equal(resultOf(redGate, 1).status, 'CI_MISSING')
+  assert.equal(only(redGate, 'rebase').length, 1)
+})
+
+test('every agent is told to keep its temporary files apart from the other issues', async () => {
+  const r = await run([[issue(1), issue(2, { size: 'large' })]], {}, { review: [CHANGES('s1', finding('r1-1'))] })
+  assert.ok(r.calls.length >= 12)
+  for (const call of r.calls) assert.match(call.prompt, /Create every temporary file or folder with `mktemp`/, call.label)
+})
+
 test('selftest runs one cheap agent and touches no issue', async () => {
+  const noCodex = await runWorkflow(SCRIPT, { selftest: true, commands_dir: '/home/u/.claude/commands' }, () => ({ cwd: '/repo', is_git_repository: true, manuals_readable: true, gh_authenticated: true, codex_available: false }))
+  assert.equal(noCodex.result.ok, false, 'a missing tool is not ok')
+  assert.equal(noCodex.result.launched, true)
   const r = await runWorkflow(SCRIPT, { selftest: true, commands_dir: '/home/u/.claude/commands' }, () => ({ cwd: '/repo', is_git_repository: true, manuals_readable: true, gh_authenticated: true, codex_available: true }))
   assert.equal(r.error, null)
   assert.equal(r.calls.length, 1)

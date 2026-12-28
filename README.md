@@ -265,9 +265,11 @@ Autonomous issue processor. The command reads the backlog, works out which issue
 
 **Per issue:** small issues go straight to a coder; medium issues get a planner; large issues get a planner and one Codex plan review. Then the PR gets one full Codex review and rounds that only verify fixes, the repository gate on the final commit, and a rebase merge. A PR that does not get through is left open with a comment that says why, and its worktree is kept.
 
+**Merge conflicts between PRs of the same run:** when a PR conflicts because another one merged first, a rebase step resolves it only if both sides stay whole (two changelog entries, two items in a list), the gate runs again on the new commit, and the merge is retried, at most twice. A conflict that needs a choice between two versions of the code holds the PR as `MERGE_FAILED`.
+
 **The drain stops before the next wave** when the gate never ran on any PR of a wave, or when at least two issues and more than half of a wave did not get through. An issue whose dependency did not merge is skipped.
 
-**Before leaving it unattended:** run it in a session that does not ask before commands (auto mode, or allow rules for `git`, `gh`, `codex`, `python3` and the repository's test commands), because the run pauses at a permission prompt. In an interactive terminal session a run that hits the usage limit waits for the reset and continues by itself.
+**Before leaving it unattended:** run it in a session that does not ask before commands (auto mode, or allow rules for `git`, `gh`, `codex`, `python3` and the repository's test commands), because the run pauses at a permission prompt. In an interactive terminal session a run that hits the usage limit waits for the reset and continues by itself. Headless: `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 claude -p "/drain-issues" --add-dir ~/.claude/commands --permission-mode auto`.
 
 **`/drain-issues-legacy`** is the previous prompt-driven version. It needs no workflow support and keeps the Claude-to-Grok writer fallback; it will be removed once the workflow version has drained a real backlog.
 

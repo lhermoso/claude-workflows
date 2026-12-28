@@ -57,13 +57,15 @@ Keep unassigned issues and issues assigned to you. Skip issues assigned only to 
 
 For each issue decide two things.
 
-**What it depends on.** A dependency is a blocking reference: "depends on #X", "blocked by #X", "after #X", "requires #X", "follow-up to #X", "step N of…", or a feature that another open issue introduces. Two issues that would edit the same files are not independent either: put one after the other. An umbrella or epic issue (a title with Epic, Umbrella, Tracking or Meta, or a body that is a checklist of other issues) does not block its sub-issues; it goes in the plan only when it has code of its own to write, and otherwise is left out and named in the plan as tracking-only.
+**What it depends on.** A dependency is a blocking reference: "depends on #X", "blocked by #X", "after #X", "requires #X", "follow-up to #X", "step N of…", or a feature that another open issue introduces. List these in the issue's `depends_on`: the issue is skipped if a dependency does not merge. An umbrella or epic issue (a title with Epic, Umbrella, Tracking or Meta, or a body that is a checklist of other issues) does not block its sub-issues; it goes in the plan only when it has code of its own to write, and otherwise is left out and named in the plan as tracking-only.
+
+**What it collides with.** Two issues that would change the same code should not run together: put one in a later wave, and do not list the other in `depends_on`, because the wave order is enough and it should still run if the other one fails. A file that every PR appends to (a changelog, a list of exports, a route table) is not a collision: keep those issues in the same wave. When the second PR conflicts on such a file at merge time, the workflow rebases it, runs the gate on the new commit and merges.
 
 **Its size.** Use the table in the "Sizing" section of `issue-pipeline.md`: `small` goes straight to a coder, `medium` gets a planner, `large` gets a planner and one Codex plan review. When in doubt, take the larger. `--size` overrides the decision for every issue.
 
 ## Phase 3: Wave plan
 
-Wave 1 holds every issue that depends on nothing in the plan. Each later wave holds the issues whose dependencies are all in earlier waves. An issue whose dependency is not in the plan and is still open is left out and named.
+Wave 1 holds every issue that depends on nothing in the plan and collides with nothing. Each later wave holds the issues whose dependencies and collisions are all in earlier waves. An issue whose dependency is not in the plan and is still open is left out and named.
 
 Print the plan:
 
@@ -106,7 +108,7 @@ Find the commands folder, which is where this file and `workflows/` live (`~/.cl
 
 Map the flags onto `options`: `--max-parallel=N` → `max_parallel`; `--max-rounds=N` → `max_rounds`; the model and effort flags → `models` and `efforts`; `--no-merge` → `merge: false`; `--basic-review` → `review: "basic"`; `--skip-review` → `review: "skip"`; `--no-plan-review` → `plan_review: false`; `--gate=X` → `gate: "X"`. `--size` is not an option of the script: it sets the `size` of every issue in `waves`. Leave out what was not passed; the script has the defaults above.
 
-For `--selftest`, the args are only `{ "selftest": true, "commands_dir": "<absolute path>" }`. Report what it returns and stop.
+For `--selftest`, the args are only `{ "selftest": true, "commands_dir": "<absolute path>" }`. Report what it returns and stop: `ok` is true only when the agent started, the directory is a git repository, both manuals are readable, and `gh` and `codex` answer.
 
 If the tool refuses `scriptPath` because the file is outside the directories this session may read, read the file and pass its text, unchanged, as `script` instead. If it refuses because workflows are turned off or the Workflow tool does not exist in this session, say so and stop: `/drain-issues-legacy` is the version that runs without workflows.
 
@@ -136,7 +138,7 @@ Follow-up issues opened: #61 (from PR #45)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
 
-Results the script can return for an issue: `MERGED`; `APPROVED` (gate green, left open by `--no-merge`); `PR_OPEN` (`--skip-review`); `CI_MISSING` (a required check or gate command never ran: held, never merged); `CI_FAILED`; `BLOCKED` (an item waits under `## Needs Léo` in the PR body); `MAX_ITERATIONS_REACHED` (fixes pushed after the last Codex round are unverified); `INCONCLUSIVE` (the review did not conclude: never treated as approval); `FIX_FAILED`; `MERGE_FAILED`; `FAILED` (no PR was opened); `SKIPPED_DEPENDENCY`; `NOT_STARTED` (the drain stopped before its wave).
+Results the script can return for an issue: `MERGED`; `APPROVED` (gate green, left open by `--no-merge`); `PR_OPEN` (`--skip-review`); `CI_MISSING` (a required check or gate command never ran: held, never merged); `CI_FAILED`; `BLOCKED` (an item waits under `## Needs Léo` in the PR body); `MAX_ITERATIONS_REACHED` (fixes pushed after the last Codex round are unverified); `INCONCLUSIVE` (the review did not conclude: never treated as approval); `FIX_FAILED`; `MERGE_FAILED` (GitHub refused the merge, or the PR conflicts with the base in a way the rebase step may not resolve by itself); `FAILED` (no PR was opened); `SKIPPED_DEPENDENCY`; `NOT_STARTED` (the drain stopped before its wave).
 
 The drain stops before the next wave in two cases: the gate never ran on any PR of a wave, or at least two issues and more than half of a wave did not get through. Every PR that did not merge carries a comment saying why, and its worktree is kept, because `.pair/` lives only there.
 
@@ -148,5 +150,7 @@ A stopped or failed run keeps the results of the agents that finished. Relaunch 
 
 - **Permissions.** The workflow's agents use this session's permission rules. In a mode that asks before commands run, the run pauses at the first prompt and waits. For an unattended drain, start the session in auto mode or with allow rules that cover `git`, `gh`, `codex`, `python3` and the repository's test and gate commands.
 - **Usage limit.** In an interactive terminal session with auto-continue on, a run that hits the usage limit waits for the reset and goes on by itself. In `claude -p`, Remote Control or a background session the affected agents fail instead, and the run needs a relaunch.
+- **Headless.** `claude -p "/drain-issues"` works, with three additions: `--add-dir <commands folder>` so the session may read the script, `--permission-mode auto` (or allow rules), and `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` in the environment, because `claude -p` otherwise drops background work, the workflow included, ten minutes after its last turn.
+- **Force push.** The rebase step is the only place the run force-pushes: `--force-with-lease`, on the PR branch it created, after another PR of the same run merged first.
 - **No Grok fallback.** The agents are Claude Code subagents, started by the workflow with a model and an effort each. `run_legacy_agent.py` and its Claude-to-Grok fallback are not part of this path; `/issue-pipeline`, `/full-review` and `/drain-issues-legacy` still use it.
 - **Size.** Expect five to eight agents per issue. Claude Code shows a `Large workflow` notice past 25 agents; it is a notice, not a stop.
