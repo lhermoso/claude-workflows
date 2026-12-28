@@ -30,7 +30,7 @@ Git worktrees allow you to work on multiple branches simultaneously in separate 
 
 1. **Detect default branch and fetch latest**
    ```bash
-   DEFAULT_BRANCH=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' || echo "main")
+   DEFAULT_BRANCH=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' | grep . || echo "main")
    git fetch origin $DEFAULT_BRANCH
    ```
 

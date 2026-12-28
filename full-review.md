@@ -1,12 +1,12 @@
 ---
 allowed-tools: Bash, Read, Edit, Write, Grep, Glob, Agent
-argument-hint: <pr-number> [--plan=<path/to/PLAN.md>] [--report=<path/to/REPORT.md>] [--gate=github|local] [--no-ci-gate]
-description: Nuclear Claude ↔ Codex review loop - Codex reviews the diff against the ORIGINAL REQUIREMENTS and the IMPLEMENTATION PLAN across four gates (correctness, requirements, architecture, security) plus an explicit defect checklist; Claude fixes, repeat until approved; then CI must be green before the PR counts as approved
+argument-hint: <pr-number> [--plan=<path/to/PLAN.md>] [--report=<path/to/REPORT.md>] [--max-rounds=N] [--gate=github|local] [--no-ci-gate]
+description: Claude ↔ Codex review - Codex reviews the diff once against the ORIGINAL REQUIREMENTS and the IMPLEMENTATION PLAN across four gates (correctness, requirements, architecture and plan adherence, security) plus an explicit defect checklist; Claude fixes; later rounds only verify the fixes (3 rounds by default); then the repository gate must be green before the PR counts as approved
 ---
 
 > **Scope rule (Léo, 2026-12-15):** do strictly what the issue asks. The loop runs unattended (Léo may be asleep): keep fixing, never stop to wait for him, but fix ONLY real production bugs inside the requested scope (BLOCKER/HIGH). Anything that would add guarantees, machinery, hardening, extra tests, or doc/wording refinement is NOTED into one follow-up issue, never implemented in the loop, and never counts as blocking. If a fix would need a design or scope change, do not make it: record it in the PR body under 'Needs Léo' and keep going with the rest. Never re-raise a NOTED item. Tests stay minimal (QA exists); never add CI jobs. Check CI on the first push. The sections below are written to agree with this rule; if one ever seems not to, this rule wins.
 
-# Full Review: Nuclear Claude ↔ Codex Review Loop
+# Full Review: Claude ↔ Codex Review
 
 ## Mandatory provider dispatch
 
@@ -19,7 +19,7 @@ Claude/Codex paths described there; final Codex review stays Codex. Never use th
 writer runner for a reviewer. Preserve explicit `--codex-only` when requested.
 
 
-You are entering an automated **nuclear review-fix loop** for **PR #$ARGUMENTS**.
+You are entering an automated **review-fix loop** for **PR #$ARGUMENTS**: one full review, then short rounds that verify the fixes.
 
 ## The Cycle
 
@@ -27,17 +27,17 @@ You are entering an automated **nuclear review-fix loop** for **PR #$ARGUMENTS**
 REQUIREMENTS ──► PLAN (fable) ──► DIFF (opus) ──► REVIEW (Codex) ──► FIXES (opus) ──► TESTS / CI
 ```
 
-This command owns the last three boxes. The reviewer receives **three inputs** every iteration:
+This command owns the last three boxes. In round 1 the reviewer receives **three inputs**:
 
 1. **Original requirements** — linked issue(s) + PR description.
-2. **Implementation plan** — `.pair/PLAN.md` written by the planner, plus the Implementation Report produced by the Verification Phase (plan-vs-diff adherence). Optional: when absent, the architecture gate is N/A and the review runs against requirements only.
+2. **Implementation plan** — `.pair/PLAN.md` written by the planner. Optional: when absent, the architecture gate is N/A and the review runs against requirements only. When a caller already produced an Implementation Report (plan-vs-diff adherence) it is passed too; otherwise the reviewer checks adherence itself under the architecture gate.
 3. **The diff** — `HEAD` vs `origin/$BASE_BRANCH`, read by Codex in-sandbox.
 
-"Nuclear" means the review is not code-diff-only. It evaluates the PR across **four gates**, and approval requires **all four** to pass, then **CI must be green**:
+The review is not code-diff-only. It evaluates the PR across **four gates**, and approval requires **all four** to pass, then **CI must be green**:
 
 1. **Correctness** — does the changed code work, on realistic paths?
 2. **Requirements** — does the PR deliver the acceptance criteria of its linked issue(s) and its own stated description?
-3. **Architecture** — does the implementation follow the plan's Proposed Fix / Files / Side-Effects Trace, or did it deviate silently? (N/A without a plan)
+3. **Architecture** — does the implementation follow the plan's Proposed Fix / Files / Side-Effects Trace, or did it deviate silently? This gate is also the plan-adherence check. (N/A without a plan)
 4. **Security** — does the diff introduce or leave open a realistic vulnerability?
 
 Every gate is also run through the **defect checklist**: race conditions, state inconsistencies, database issues, performance regressions, missing edge cases, missing tests.
@@ -55,8 +55,8 @@ Findings carry an axis tag: `[CORRECTNESS]`, `[AC]`, `[ARCH]`, `[SECURITY]`, `[C
 
 ## Rules
 
-- **MAX_ITERATIONS = 10** — stop after 10 rounds regardless. If unresolved after 10, remaining items go to a follow-up PR; do not keep looping.
-- Each iteration: Codex reviews → if changes requested → you fix & push → Codex reviews again. **Codex never edits code** — it reads, reproduces, and reports. Corrections are proposed in the finding and applied by the coder.
+- **MAX_ROUNDS = 3** (`--max-rounds=N` overrides). Round 1 is the full review. Every later round is a **verification round**: Codex checks the fixes pushed since the SHA it last reviewed, and nothing else (Phase 1). Stop after the last round regardless: accepted findings are still fixed and pushed, the result is `MAX_ITERATIONS_REACHED`, and whatever Codex has not verified is listed in the summary. Why 3: on this suite's real PRs the first round found the real defects, and rounds past the third mostly found narrower variants of fixes already made.
+- Each round: Codex reviews → if changes requested → you fix & push → Codex verifies the fixes. **Codex never edits code** — it reads, reproduces, and reports. Corrections are proposed in the finding and applied by the coder.
 - **Default scope:** prefer fixes limited to files already changed by the PR. Do NOT request or perform unrelated refactors or broad architectural cleanup.
 - After fixing, commit and push to the PR branch (do NOT create a new PR).
 - **Approval = Codex LGTM AND the repository's gate green.** The gate is the required GitHub checks, or the repository's declared local gate commands on the exact final SHA (Phase 3.5 says which). A Codex LGTM with a failing, pending, or missing gate is `CI_FAILED` / `CI_MISSING`, never `APPROVED`. Only `--no-ci-gate` skips the gate, and then the result is reported as `APPROVED_NO_CI`, never `APPROVED`.
@@ -73,11 +73,7 @@ The default "stay inside the diff" rule is for *code smells*. It does **not** ap
 
 ## Anti-Escalation Rule
 
-Codex reviews tend to drift: if it raised "X is too weak" in iteration N and you fixed with a stricter X', it will often come back in iteration N+1 with "X' is still too weak, need X''". This is **same-axis escalation** and you should resist it.
-
-When Codex raises a finding on an axis it already raised in a previous iteration:
-- If the prior fix was implemented as agreed: **dismiss** the new finding as same-axis escalation. Record in history.
-- Only re-engage if Codex points to a concrete, *different* failure mode (not a stricter hypothetical variant of the same concern).
+Codex reviews tend to drift: a fix for "X is too weak" is answered with "X' is still too weak". When a verification round raises a stricter variant of a concern whose agreed fix was implemented, **dismiss** it as same-axis escalation and record it in the history. Re-engage only when Codex points to a concrete, *different* failure mode.
 
 **Exemption:** anti-escalation and the "needs 3+ stacking conditions → MEDIUM" downgrade do **NOT** apply to `[AC]`, `[ARCH]`, or `[SECURITY]` findings. A confirmed unmet criterion, a confirmed plan deviation that breaks an invariant, or a confirmed vulnerability stays blocking regardless of likelihood — never downgrade it to make a round end.
 
@@ -88,8 +84,16 @@ When Codex raises a finding on an axis it already raised in a previous iteration
 ```bash
 PR_NUMBER=$(printf '%s' "$ARGUMENTS" | awk '{print $1}')
 gh pr view "$PR_NUMBER" --json title,body,headRefName,baseRefName,files
+if [ -n "$(git status --porcelain)" ]; then
+  echo "Working tree is not clean — commit or stash first." >&2
+  git status --porcelain >&2
+  exit 1
+fi
+START_REF=$(git symbolic-ref --short -q HEAD || git rev-parse HEAD)
 gh pr checkout "$PR_NUMBER"
 ```
+
+The clean-tree check is a hard stop, not a formality: `gh pr checkout` carries local changes onto the PR branch, and after every review this loop reverts whatever is uncommitted on the assumption that Codex left it. On a dirty tree that would delete the user's own work. Report the dirty paths and end the run; never stash or discard them yourself.
 
 2. Determine and fetch the base branch:
 
@@ -143,7 +147,7 @@ else
 fi
 ```
 
-6. **INPUT 2 — implementation plan + Implementation Report.** Resolution order for the plan: `--plan=<path>` argument → `./.pair/PLAN.md` in the current worktree → none. For the report: `--report=<path>` → `./.pair/REPORT.md` → the most recent PR comment starting with `## Implementation Report` → none. Both are optional; the prompt states explicitly which one is missing so Codex does not guess.
+6. **INPUT 2 — implementation plan + Implementation Report.** Resolution order for the plan: `--plan=<path>` argument → `./.pair/PLAN.md` in the current worktree → none. For the report: `--report=<path>` → `./.pair/REPORT.md` → the most recent PR comment starting with `## Implementation Report` → none. Both are optional; the prompt states explicitly which one is missing so Codex does not guess. With a plan and no report, Codex does the adherence check itself (GATE 3) and you post its result (Phase 2).
 
 ```bash
 PLAN_ARG=$(printf '%s' "$ARGUMENTS" | grep -o -- '--plan=[^ ]*' | cut -d= -f2-)
@@ -168,31 +172,31 @@ else
     --jq '[.comments[] | select(.body | startswith("## Implementation Report"))] | last | .body // empty' \
     > "$REPORT_CONTEXT_FILE"
 fi
-[ -s "$REPORT_CONTEXT_FILE" ] || printf '%s\n' '<no Implementation Report — no plan-adherence verification ran for this PR>' > "$REPORT_CONTEXT_FILE"
+if [ -s "$REPORT_CONTEXT_FILE" ]; then HAS_REPORT=1; else
+  HAS_REPORT=0
+  printf '%s\n' '<no Implementation Report exists — do the plan-adherence check yourself under GATE 3 and report it under "## Plan Adherence">' > "$REPORT_CONTEXT_FILE"
+fi
 ```
 
-7. Initialize the **iteration history log** — a running record you maintain in memory throughout the loop. Start empty:
+7. Initialize the **iteration history log** — a running record you maintain in memory throughout the loop — and the round counter. `REVIEWED_SHA` is the head Codex last reviewed; set it to `git rev-parse HEAD` each time a Codex run starts.
 
 ```
 ITERATION_HISTORY = ""
+ROUND = 1
 ```
 
 ## Phase 1: Run Codex Review
 
-Build the Codex review prompt. It includes the three inputs, the four gates, the defect checklist, the severity scale, the mandatory finding format, and (from iteration 2) the iteration history.
+Round 1 uses the full prompt below: the three inputs, the four gates, the defect checklist, the severity scale and the mandatory finding format. Rounds 2 and later use the short verification prompt after it.
 
-**IMPORTANT — command form.** We need a custom prompt, and `codex exec review --base <branch>` is **mutually exclusive with a custom PROMPT** — one of several reasons the `review` subcommand is not used here (see below). We run `codex exec` and instruct Codex in-prompt to diff `HEAD` against `origin/$BASE_BRANCH`.
+**Command form.** Run `codex exec - -s workspace-write --ephemeral --json` with the prompt on stdin, a writable `TMPDIR`, and Codex's default model (no `--model`, no `-c model=...`). `codex exec` rejects `--title`, `-a`/`--ask-for-approval` and `--full-auto`. Codex is told in-prompt to diff `HEAD` against `origin/$BASE_BRANCH`.
 
-**IMPORTANT — flags (verified on codex-cli 0.136.0).** Use `codex exec - -s workspace-write --ephemeral --json` with a writable `TMPDIR`. Do **not** use `codex exec review`: it accepts NEITHER `-s/--sandbox` NOR `-a/--ask-for-approval` NOR `--full-auto` (passing any errors with `unexpected argument '-s' found`), which pins it to read-only forever — and read-only is exactly what breaks the review (see the runner block). `codex exec` also rejects `--title`. Use Codex's default model (no `--model` / no `-c model=...`).
+**Never use `codex exec review`.** It takes no custom prompt together with `--base`, rejects `-s` and so can never leave read-only, has hung silently after `turn.started` for 20–34 minutes on a small diff, and has returned a clean review where the same prompt through `codex exec` found two real defects and `VERDICT: CHANGES_REQUESTED`. A zero-finding review from it is not evidence of a clean branch: discard it and re-run through `codex exec`. These were measured on codex-cli 0.136.0; retest before trusting the subcommand on a newer version.
 
-**IMPORTANT — the `review` subcommand is retired here.** Besides being stuck read-only, `codex exec review` hangs **silently**: the process stays alive but emits only `thread.started` + `turn.started` (~2 JSONL events), never runs a command, and never errors — observed freezing 20–34 min on a small diff, while a trivial `codex exec` ping returned fine in the same window (so codex/auth is alive; the stall is specific to the `review` path's model call). It burned ~10 min of watchdog time per iteration on PR #1325 and never once produced output. The in-prompt "diff HEAD vs origin/$BASE_BRANCH" instruction means it adds nothing essential. `codex exec` can itself hang *before* the final consolidated message — so the parser collects **all** `agent_message` events (codex streams substantive findings across intermediate messages), not just the last.
-
-**IMPORTANT — the worst failure mode: `codex exec review` SILENTLY DROPS FINDINGS.** The hang above is at least visible. The subcommand's other mode is worse, because it looks like success. Measured on a real drain (COTIntelligence, 8 branches): on one branch it returned a clean 249-character review *after 7 genuine file reads* — it read the code and reported nothing — while the **same prompt** through `codex exec - -s read-only --ephemeral --json` found two real defects and returned `VERDICT: CHANGES_REQUESTED`. Across all eight branches it never once emitted the VERDICT line. So what is lost is not merely the verdict line to parse; the findings themselves never arrive. **A zero-finding review from `codex exec review` is not evidence that a branch is clean — it is no evidence at all.** If such a review turns up anywhere (a subagent, an older workflow, a pasted transcript), discard it and re-run through plain `codex exec`.
-
-**Prompt template (all iterations) — assemble into `$REVIEW_PROMPT`.** This is THE review prompt for every workflow in this suite (`/issue-pipeline`, `/drain-issues` invoke it by reference). Never substitute a bare word like `review` for it.
+**Prompt template (round 1) — assemble into `$REVIEW_PROMPT`.** This is THE review prompt for every workflow in this suite (`/issue-pipeline`, `/drain-issues` invoke it by reference). Never substitute a bare word like `review` for it.
 
 ```
-Review PR #$PR_NUMBER — "$PR_TITLE" against the ORIGINAL REQUIREMENTS and the IMPLEMENTATION PLAN below. This is a NUCLEAR review across four gates: correctness, requirements, architecture, and security, each run through an explicit defect checklist. Approval requires ALL gates to pass.
+Review PR #$PR_NUMBER — "$PR_TITLE" against the ORIGINAL REQUIREMENTS and the IMPLEMENTATION PLAN below. This is a full review across four gates: correctness, requirements, architecture, and security, each run through an explicit defect checklist. Approval requires ALL gates to pass.
 
 Do NOT rewrite the code. You review, reproduce, and report. Every correction you propose is applied by a separate coder after triage.
 
@@ -215,7 +219,7 @@ $(cat "$ISSUE_CONTEXT_FILE")
 
 $(cat "$PLAN_CONTEXT_FILE")
 
-IMPLEMENTATION REPORT (plan-vs-diff adherence, produced by an independent verifier — its 🔀 diverged and ➕ unplanned items are the FIRST things to scrutinize):
+IMPLEMENTATION REPORT (plan-vs-diff adherence, when a verifier already produced one — its 🔀 diverged and ➕ unplanned items are the FIRST things to scrutinize):
 $(cat "$REPORT_CONTEXT_FILE")
 
 === INPUT 3: THE DIFF ===
@@ -243,7 +247,9 @@ AC severity rules:
 
 === GATE 3: ARCHITECTURE === (tag [ARCH]) — N/A if no implementation plan was provided; say so and skip.
 - Compare the diff against the plan's Proposed Fix, Files & Line Numbers, and Side-Effects Trace.
-- Start from the Implementation Report's 🔀 diverged and ➕ unplanned items. For each: is the deviation an improvement, neutral, or does it break an invariant/assumption the plan recorded? Only the last is a finding.
+- If an Implementation Report was provided, start from its 🔀 diverged and ➕ unplanned items.
+- If none was provided, do the adherence check here. Walk the plan's Acceptance Criteria, Files & Line Numbers, Test Plan and Side-Effects Trace items against the diff. Before calling an item diverged or missing, look for it under another name or location — a rename or a move is not a miss. Also note every hunk that maps to no plan item; collapse mechanical noise (imports, formatting, lockfiles) into one line. Report it under `## Plan Adherence`: one summary line (`N items checked · N as planned · N diverged · N missing · N unplanned`), then ONLY the diverged, missing and unverifiable items and the unplanned hunks, each with file:line evidence. Do not list the items that match.
+- For each diverged or unplanned item: is the deviation an improvement, neutral, or does it break an invariant/assumption the plan recorded? Only the last is a finding. A missing Acceptance Criteria or Test Plan item is a finding under GATE 2 or the defect checklist.
 - A deviation that changes a public contract, a shared-state invariant, a locking/dedup/cache discipline, or the failure-handling strategy the plan specified = HIGH[ARCH]. Escalate to BLOCKER[ARCH] only if it also causes production breakage or data loss.
 - Unplanned changes that touch code outside the plan's Files list without a stated reason = MEDIUM[ARCH] (HIGH if they alter behavior on a common path).
 - The plan's "What I Am Most Likely Wrong About" paragraph: did the implementation confirm or refute that weak assumption? Report which.
@@ -293,20 +299,9 @@ Only BLOCKER and HIGH block approval. Use them only when the evidence supports t
 - Reproduction scenario: <concrete inputs/state → observed wrong behavior. For [AC]/[ARCH]: the criterion or plan item and the evidence it is unmet.>
 - Proposed correction: <specific change — what to do at that site; a short diff sketch if it clarifies. Do NOT apply it.>
 
-ANTI-ESCALATION
-- If you already raised a concern about axis X in a prior iteration (see history below) and the author implemented the agreed fix, DO NOT come back with a stricter variant of the same concern. Pick the strictest version you care about on iteration 1 and stick with it. Subsequent rounds should find NEW issues, verify prior fixes, or approve.
-- This does NOT apply to [AC], [ARCH], or [SECURITY]: never soften a confirmed criterion gap, invariant break, or vulnerability to end a round.
-
-CONTEXT FROM PREVIOUS ITERATIONS:
-${ITERATION_HISTORY:-<none - this is iteration 1>}
-
-INSTRUCTIONS
-- Do NOT re-raise issues dismissed or fixed above (except unresolved [AC]/[ARCH]/[SECURITY]).
-- Focus on NEW problems or verification of prior fixes.
-- If a prior fix was wrong, call out the SPECIFIC remaining bug — don't re-raise the whole axis.
 
 OUTPUT CONTRACT
-- Sections, in order: `## Findings` (grouped BLOCKER → HIGH → MEDIUM → LOW, each in the mandatory format), `## AC Coverage Matrix`, `## Architecture Summary` (or "N/A — no plan"), `## Security Summary`, `## Defect Checklist` (one line per checklist item: yes/no + evidence), `## Tests` (what you ran, or why you could not).
+- Sections, in order: `## Findings` (grouped BLOCKER → HIGH → MEDIUM → LOW, each in the mandatory format), `## AC Coverage Matrix`, `## Plan Adherence` (only when you did the adherence check yourself), `## Architecture Summary` (or "N/A — no plan"), `## Security Summary`, `## Defect Checklist` (one line per checklist item: yes/no + evidence), `## Tests` (what you ran, or why you could not).
 - End with EXACTLY one line:
   VERDICT: LGTM
   VERDICT: CHANGES_REQUESTED
@@ -320,17 +315,46 @@ OUTPUT CONTRACT
 - If the diff is clean across all gates, approve with LGTM — do not invent findings to justify a round.
 ```
 
-Write the assembled prompt to a file and run via the **watchdog runner** below. It runs `codex exec - -s workspace-write` with an explicit writable `TMPDIR`. Capture stdout and stderr; parse the captured JSONL.
-
-**Why `workspace-write` + `TMPDIR` and not `read-only`** (root-caused on PR #1325, 2026-07-25): under `-s read-only` the sandbox denies writes to *every* temp candidate, so the `gh-workflow-suite` gateway self-test dies before the review starts:
+**Prompt template (rounds 2 and later) — the verification round.** It is deliberately narrow: Codex already reviewed the whole diff in round 1, so later rounds only check the fixes.
 
 ```
-run_review.py:1494  tempfile.TemporaryDirectory(prefix="review-self-source-")
-FileNotFoundError: [Errno 2] No usable temporary directory found in
-['/var/folders/.../T/', '/tmp', '/var/tmp', '/usr/tmp', '<cwd>']
+Verification round $ROUND for PR #$PR_NUMBER — "$PR_TITLE". You reviewed this PR at $REVIEWED_SHA. This round checks the fixes made since then and nothing else.
+
+Do NOT rewrite the code. You review, reproduce, and report.
+
+SCOPE
+- Run `git diff $REVIEWED_SHA..HEAD` and read every hunk. That fix diff, plus the execution paths it directly affects, is the whole scope of this round.
+- Do not re-review code that has not changed since $REVIEWED_SHA.
+- YOU are the reviewer. Do NOT invoke the `gh-workflow-suite` skill, and do NOT run `scripts/run_review.py` or any other review gateway.
+
+REQUIREMENTS (reference only):
+$(cat "$ISSUE_CONTEXT_FILE")
+The implementation plan, when one exists, is at $PLAN_FILE.
+
+PREVIOUS ROUNDS:
+$ITERATION_HISTORY
+
+TASK
+1. For every FIXED entry above: does the fix diff resolve that finding's reproduction scenario? If not, name the SPECIFIC remaining bug — do not re-raise the whole axis.
+2. Does the fix diff introduce a NEW BLOCKER or HIGH on a realistic path? Check the changed hunks for races, state inconsistencies, database issues and broken callers.
+3. Run the tests the fixes touch, if the sandbox allows, and report the result.
+- Do not re-raise DISMISSED, RECORDED, NOTED or BLOCKED entries.
+- A stricter variant of a concern whose agreed fix was implemented is not a new finding; only a concrete, different failure mode is. This never softens an [AC], [ARCH] or [SECURITY] fix that did not resolve its finding.
+
+<insert the SEVERITY SCALE and FINDING FORMAT blocks of the round 1 template here, unchanged>
+
+OUTPUT CONTRACT
+- Sections, in order: `## Fix Verification` (one line per FIXED entry: RESOLVED or NOT RESOLVED, with evidence), `## Findings` (new BLOCKER/HIGH in the mandatory format; MEDIUM/LOW as one line each), `## Tests` (what you ran, or why you could not).
+- End with EXACTLY one line:
+  VERDICT: LGTM
+  VERDICT: CHANGES_REQUESTED
+  VERDICT: BLOCKED
+- Use LGTM only when every FIXED entry is RESOLVED and the fix diff adds no BLOCKER/HIGH finding.
 ```
 
-That skill is **fail-closed**: no gateway → it may not issue `APPROVE`, so it emits `VERDICT: BLOCKED` even with zero findings. Read-only also means Codex can never execute a test, so every finding is static inference — and the defect checklist's "Missing tests" item explicitly asks Codex to run the suite. `workspace-write` + writable `TMPDIR` fixes both. Verified 2026-07-28: the same self-test that returned exit 1 above returns `{"ok": true, "tests": 28}` exit 0, and the worktree stayed clean (`git status` empty). Separately observed 2026-07-25 on epic #1188: with the write bit Codex executed the real PostgreSQL suite and confirmed fixes by running them instead of by reading. **`workspace-write` does not mean Codex edits your code during review** — the prompt is read-and-report; it needs the write bit for temp files and test runners. After every run, `git status --porcelain` must be empty; if Codex left edits, `git checkout -- . && git clean -fd` them and note it in the iteration history.
+Assemble the prompt first and write it to a file: a verification prompt carries the `REVIEWED_SHA` of the *previous* Codex run, so `git diff $REVIEWED_SHA..HEAD` is the fix diff. Only after the prompt is written, set `REVIEWED_SHA=$(git rev-parse HEAD)` — the commit this run reviews — and run the prompt through the **watchdog runner** below. Updating `REVIEWED_SHA` before the prompt is built makes the fix diff empty and the round verifies nothing. Capture stdout and stderr; parse the captured JSONL.
+
+**Why `workspace-write` and a writable `TMPDIR`.** Under `-s read-only` the sandbox denies every temp directory, so the `gh-workflow-suite` gateway self-test fails (`No usable temporary directory found`), that skill fails closed to `VERDICT: BLOCKED` with zero findings, and Codex cannot run a single test. `workspace-write` with a writable `TMPDIR` fixes both. It does not mean Codex edits your code: the prompt is read-and-report, and after every run `git status --porcelain` must be empty. If Codex left edits, the runner reverts them; note it in the iteration history.
 
 ```bash
 # Write the prompt to a file: avoids ARG_MAX and shell-quoting issues. If you
@@ -445,19 +469,21 @@ This may take 3-10 minutes (longer if the retry fires). That is normal — Codex
 
 ## Phase 2: Parse the Review
 
-Read the final `VERDICT:` line — it is authoritative. Then cross-check against the findings:
+Read the final `VERDICT:` line — it is authoritative. Then cross-check against the findings (in a verification round, also against `## Fix Verification`: any `NOT RESOLVED` line means changes are requested):
 
 1. **`VERDICT: LGTM`** (and no `BLOCKER`/`HIGH` findings of any axis remain) → Codex gate passed, go to **Phase 3.5 (CI gate)**.
 2. **`VERDICT: CHANGES_REQUESTED`**, or any `BLOCKER`/`HIGH` finding (`[CORRECTNESS]`, `[AC]`, `[ARCH]`, `[SECURITY]`) present → proceed to Phase 3.
 3. **`VERDICT: BLOCKED`** → **count the findings before acting; the verdict line alone is not the signal.** There are three distinct causes:
-   - **Real block** — a BLOCKER/HIGH `[AC]`/`[ARCH]`/`[SECURITY]` finding needs a fix too big for this PR. Do NOT approve. Record it with the remediation plan under `## Needs Léo` in the PR body, then go to Phase 3 for any other BLOCKER/HIGH finding in the same review. The loop ends when only `Needs Léo` items remain, and the final result is **BLOCKED**.
+   - **Real block** — a BLOCKER/HIGH `[AC]`/`[ARCH]`/`[SECURITY]` finding needs a fix too big for this PR. Do NOT approve. Record it with the remediation plan under `## Needs Léo` in the PR body, then go to Phase 3 for any other BLOCKER/HIGH finding in the same review. (Inside `/issue-pipeline` the triager confirms the block first: only findings it sorts into `Needs Léo` are recorded; one it accepts is fixed in Phase 3.) The loop ends when only `Needs Léo` items remain, and the final result is **BLOCKED**.
    - **Degraded** — the gateway failed but Codex inspected the diff anyway and returned real findings (look for "findings come from manual committed-diff inspection"). **The findings are valid** — treat them on their merits and continue the loop.
    - **Infra abort** — zero findings, and the prose blames Codex's own tooling ("Gateway self-check failed"; "Blocker is review infrastructure, not requested code changes"). This is a **failed** review, not an approval and not a code block. Re-run with a writable `TMPDIR` and `-s workspace-write`. If it still aborts, say the review is **inconclusive** — never approve on it, and never present your own test runs as if they were the independent gate.
 4. **`NO_REVIEW_OUTPUT`** → DO NOT treat as approved. Empty output means Codex failed to run AND the retry also produced nothing. Inspect `$CODEX_ERR` for the cause (auth, rate-limit, ARG_MAX, prompt-too-large, network). The runner already retried once; do not loop indefinitely. If still empty, abort the loop and report status `inconclusive` with the stderr head — never auto-merge on inconclusive review.
-5. **`PARTIAL_REVIEW …`** (prefix) → Codex did real analysis but hung before the final consolidated VERDICT/AC-matrix message. The streamed `agent_message`s are included — read them. If they contain substantive across-the-gates findings with **no `BLOCKER`/`HIGH`** (Codex's text explicitly confirming the fix/clean gates), treat it like a clean run for gating purposes but, per the verdict-line-unreliability rule, **require two such consecutive BLOCKER/HIGH-free runs** before passing to the CI gate. If any `BLOCKER`/`HIGH` is present in the streamed text, proceed to Phase 3. Do NOT approve on a single partial with no corroboration.
+5. **`PARTIAL_REVIEW …`** (prefix) → Codex did real analysis but hung before the final consolidated VERDICT/AC-matrix message. The streamed `agent_message`s are included — read them. If they contain substantive across-the-gates findings with **no `BLOCKER`/`HIGH`** (Codex's text explicitly confirming the fix/clean gates), treat it like a clean run for gating purposes but, per the verdict-line-unreliability rule, **require two such consecutive BLOCKER/HIGH-free runs** before passing to the CI gate. The corroborating run repeats the same round and does not count toward `MAX_ROUNDS`. If any `BLOCKER`/`HIGH` is present in the streamed text, proceed to Phase 3. Do NOT approve on a single partial with no corroboration.
 6. **Format drift** — if a finding is missing any of the five mandatory fields (file, relevant code, why, reproduction, proposed correction), do not discard it. Triage it on its merits, and in the next iteration's history note `<finding> — incomplete format; supply reproduction + correction`. A finding without a reproduction scenario cannot be `BLOCKER`; cap it at `HIGH` until Codex supplies one (this cap does NOT apply to `[AC]`/`[SECURITY]`).
 
 Print the full review text (including the AC Coverage Matrix and Defect Checklist) so the user can see what Codex found.
+
+**Round 1 only — keep the adherence record.** If `HAS_PLAN=1` and `HAS_REPORT=0`, take the review's `## Plan Adherence` section, post it on the PR as a comment headed `## Implementation Report — PR #$PR_NUMBER`, and write the same text to `.pair/REPORT.md` (gitignored, never committed). That comment is the durable plan-vs-reality record. If Codex returned no such section, say so in the summary; do not launch a separate verifier for it.
 
 ## Phase 3: Fix Issues
 
@@ -469,7 +495,7 @@ For each `BLOCKER` and `HIGH` finding, first classify it:
 - **Scope expansion** of a *correctness/smell* finding (fix requires editing untouched files or restructuring unrelated code): **dismiss** as out-of-scope. Record in history with a one-line follow-up note. Do not fix.
 - **Genuine new correctness bug on a realistic path**: fix it.
 
-`MEDIUM`/`LOW` findings: never fix in-loop. Record them as `NOTED` and open a single follow-up issue for them at the end.
+`MEDIUM`/`LOW` findings: never fix in-loop. Record them as `NOTED` and open a single follow-up issue for them at the end. Leave out of that issue whatever the accepted fixes already resolved along the way; when nothing is left, open no issue.
 
 Send the accepted findings and the following instructions as a private prompt
 to `run_legacy_agent.py --role fixer --model opus` per the mandatory dispatch
@@ -490,7 +516,7 @@ After all fixes:
 # Stage only the files the fixer reported and you inspected. Never `git add -A`,
 # never `.pair/`.
 git add <file> [<file> ...]
-git commit -m "fix: address Codex nuclear review feedback (iteration N)
+git commit -m "fix: address Codex review feedback (round N)
 
 Fixed issues:
 - [BLOCKER][CORRECTNESS] description...
@@ -502,7 +528,7 @@ git push
 
 ### Update Iteration History
 
-After each iteration (fixed or dismissed), append a summary to `ITERATION_HISTORY`. This is passed to Codex next round.
+After each round (fixed or dismissed), append a summary to `ITERATION_HISTORY`. This is passed to Codex in the next verification round.
 
 For each issue Codex raised, record ONE outcome:
 
@@ -519,18 +545,7 @@ Iteration N:
 - [LOW][...] <issue> → NOTED
 ```
 
-Example:
-```
-Iteration 3:
-- [BLOCKER][SECURITY] SQL injection in user_logs query → FIXED: parameterized the query in services.py:45
-- [HIGH][AC] "export must include archived rows" missing → FIXED: added archived filter toggle in export.py:88 + test_export_archived
-- [HIGH][ARCH] dedup set checked on read but plan required check on write too → FIXED: guard added in ingest.py:120
-- [HIGH][SECURITY] IDOR — report endpoint lacks ownership check → FIXED: added org-scope guard in views.py:120
-- [MEDIUM][CORRECTNESS] Missing index on user_id column → NOTED (follow-up #212)
-- [LOW] Consider adding type hints to helpers → NOTED
-```
-
-Then **go back to Phase 1** with the next iteration number.
+Then set `ROUND = ROUND + 1`. If `ROUND <= MAX_ROUNDS`, go back to **Phase 1** and run a verification round against the `REVIEWED_SHA` of the previous Codex run. Otherwise stop: the result is `MAX_ITERATIONS_REACHED`, and the fixes pushed after the last Codex run go into the summary as unverified.
 
 ## Phase 3.5: CI Gate
 
@@ -549,7 +564,7 @@ A PR that merely reports zero checks never selects `local` by itself: under `git
 **`local` policy.** The orchestrator runs the gate itself; it never accepts a coder's or Codex's report of having run it.
 
 1. Take the commands the repository's instructions require for the surfaces this diff touches (for example a universal gate plus a platform gate when that platform's files changed).
-2. In the PR worktree, confirm `git status --porcelain` is empty and `git rev-parse HEAD` equals the pushed PR head. Run each command there, as a background Bash command when it can outlive the foreground limit.
+2. In the checkout of the PR branch (the pipeline's worktree, or this clone when `/full-review` runs on its own), confirm `git status --porcelain` is empty and `git rev-parse HEAD` equals the pushed PR head. Run each command there, as a background Bash command when it can outlive the foreground limit.
 3. Every command exits 0 → `CI_GREEN`. Any command exits nonzero → `CI_FAILED: <command>`; the failing output is the job log for the `[BLOCKER][CI]` finding. A command that cannot run (missing tool, service, simulator, credentials) → `CI_MISSING: <command>`.
 4. Post one PR comment with the evidence: head SHA, each command, its exit code and the last lines of its output. If the head changes afterwards, the evidence is void and the gate runs again.
 
@@ -598,7 +613,7 @@ echo "$CI_RESULT"
 Act on the result:
 
 - **`CI_GREEN`** → **APPROVED**. Go to Phase 4.
-- **`CI_FAILED: <checks>`** → pull the failing job log (`gh run view <run-id> --log-failed`, run id from the check's `link`), turn each distinct failure into a `[BLOCKER][CI]` finding in the iteration history (file, failing test/step, error text, proposed fix), and go back to **Phase 3** to fix it. That counts as an iteration. After the fix is pushed, re-run **Phase 1** (Codex must re-review the CI fix — a CI fix is code), then this gate again. If the failure is unrelated to the PR (flaky test, base-branch breakage confirmed by the same failure on `origin/$BASE_BRANCH`), say so with the evidence, re-run the check once (`gh run rerun <run-id> --failed`), and if it still fails report `CI_FAILED` — do not approve.
+- **`CI_FAILED: <checks>`** → pull the failing job log (`gh run view <run-id> --log-failed`, run id from the check's `link`), turn each distinct failure into a `[BLOCKER][CI]` finding in the iteration history (file, failing test/step, error text, proposed fix), and go back to **Phase 3** to fix it. After the fix is pushed, run one verification round on it (a CI fix is code), then this gate again. These CI-fix rounds do not count toward `MAX_ROUNDS`; after two of them report `CI_FAILED` and stop. If the failure is unrelated to the PR (flaky test, base-branch breakage confirmed by the same failure on `origin/$BASE_BRANCH`), say so with the evidence, re-run the check once (`gh run rerun <run-id> --failed`), and if it still fails report `CI_FAILED` — do not approve.
 - **`CI_MISSING: <checks>`** → the PR is **not approved**. Report `CI_MISSING` with the list of contexts (or local gate commands) that never ran and the reason if visible (`gh run list --branch <head> --limit 5` — a run that never started, a billing/quota message, a runner error; or the missing tool for a local gate). Do not retry indefinitely; do not touch branch protection; do not present an ad-hoc test run as a substitute. The user must restore the gate and rerun the same SHA.
 
 ## Phase 4: Approved — Summary
@@ -607,16 +622,16 @@ When Codex LGTM + gate green (or max iterations reached / BLOCKED / CI_FAILED / 
 
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-✅ PR #$PR_NUMBER — Nuclear Review Complete
+✅ PR #$PR_NUMBER — Review Complete
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Iterations: N
+Rounds: N of MAX_ROUNDS (round 1 full review, later rounds verify the fixes)
 Result: APPROVED / APPROVED_NO_CI / MAX_ITERATIONS_REACHED / BLOCKED / CI_FAILED / CI_MISSING / INCONCLUSIVE
 
 Inputs:
 - Requirements: Issue #N (+ PR body) / PR body only
 - Plan:         <path> / none (architecture gate N/A)
-- Report:       <path or PR comment> / none
+- Report:       <path or PR comment> / produced by round 1 (Plan Adherence) / none
 
 Gate status:
 - Correctness:  PASS / N open
@@ -626,18 +641,21 @@ Gate status:
 - CI:           GREEN (<checks> | local: <commands> @ <sha>) / FAILED (<checks>) / MISSING (<contexts>) / SKIPPED (--no-ci-gate)
 
 AC Coverage Matrix (final):
-[paste the matrix from the last review]
+[the round 1 matrix; verification rounds do not produce a new one, so update each line a fix touched from the `## Fix Verification` results and mark it "(verified in round N)"; a line whose fix was pushed after the last Codex run is "(fix unverified)"]
 
 Defect Checklist (final):
-[paste the checklist lines from the last review]
+[the round 1 checklist lines, updated the same way]
 
 Review History:
-- Iteration 1: [summary]
-- Iteration 2: [summary]
+- Round 1 (full): [summary]
+- Round 2 (verification): [summary]
 ...
 
 Fixes Applied:
 - [list of commits pushed]
+
+Fixes not verified by Codex (pushed after the last round, if any):
+- [commit + finding]
 
 Needs Léo (if any — also in the PR body):
 - [blocked item + remediation plan]
@@ -647,13 +665,12 @@ Follow-up issue opened (if any):
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
 
+Then put the checkout back where the run found it: `git checkout "$START_REF"`. Inside a pipeline worktree that is the PR branch itself, so nothing moves.
+
 ## Important Notes
 
-- **Three inputs, every iteration:** requirements (issue + PR body), plan (`.pair/PLAN.md` + Implementation Report, when they exist), diff. A review that ran without the plan when one existed is a degraded review — say so in the summary. `/issue-pipeline` and `/drain-issues` always pass `--plan=<worktree>/.pair/PLAN.md --report=<worktree>/.pair/REPORT.md`.
-- **Sandbox:** run `codex exec - -s workspace-write --ephemeral --json` with `TMPDIR` pointed at a writable dir. Read-only starves the `gh-workflow-suite` gateway self-test (`tempfile.TemporaryDirectory` → `No usable temporary directory found`), which makes it fail closed to `BLOCKED`, and it also prevents Codex from running a single test. `workspace-write` is for temp files and test runners, not code edits — the worktree stayed clean across verified runs, and the runner now reverts anything Codex leaves behind.
-- **`codex exec review` is retired:** it rejects `-s`/`-a`/`--full-auto` (so it can never leave read-only), hangs silently after `turn.started`, and — when it *does* answer — drops findings: a measured clean 249-char review after 7 real file reads, where plain `codex exec` on the same prompt found two real defects and returned `CHANGES_REQUESTED`. **A zero-finding review from it is not evidence of a clean branch.** Use `codex exec` only. Parse **all** `agent_message` events, not just the last — `exec` may hang before the final summary, and its intermediate messages carry the real findings (`PARTIAL_REVIEW`). (macOS lacks `timeout`/`setsid` — the watchdog backgrounds codex and kills on stall instead. STALL_SECS=420 / MAX_SECS=1800; 150s killed healthy runs mid-review.)
-- **Severity:** `BLOCKER` / `HIGH` / `MEDIUM` / `LOW`, each tagged `[CORRECTNESS]` / `[AC]` / `[ARCH]` / `[SECURITY]` / `[CI]`. Only BLOCKER and HIGH block approval. Legacy `[P1]`/`[P2]`/`[P3]` in older transcripts map to BLOCKER / HIGH / MEDIUM.
-- **Finding format is mandatory:** file, relevant code, why, reproduction scenario, proposed correction. Codex proposes; the coder applies after the reviewer's triage. Codex never edits.
-- The iteration history is passed to Codex each round so it knows what was fixed/dismissed. If Codex re-raises a *correctness* issue already dismissed, skip it. **Never** skip a re-raised `[AC]`/`[ARCH]`/`[SECURITY]` issue on those grounds.
+- **Three inputs in round 1:** requirements (issue + PR body), plan (`.pair/PLAN.md`, plus an Implementation Report when a caller made one), diff. A review that ran without the plan when one existed is a degraded review — say so in the summary. `/issue-pipeline` passes `--plan=<worktree>/.pair/PLAN.md` and lets round 1 do the adherence check; `/drain-issues` also passes `--report=<worktree>/.pair/REPORT.md` from its own verification phase.
+- **Sandbox and command form:** see Phase 1. `codex exec - -s workspace-write --ephemeral --json` with a writable `TMPDIR`; never `codex exec review`. Parse **all** `agent_message` events, not just the last — `exec` may hang before the final summary, and its intermediate messages carry the real findings (`PARTIAL_REVIEW`). macOS lacks `timeout`/`setsid`, so the watchdog backgrounds codex and kills on stall (STALL_SECS=420 / MAX_SECS=1800; 150s killed healthy runs mid-review).
+- The iteration history is passed to Codex in every verification round so it knows what was fixed/dismissed. If Codex re-raises a *correctness* issue already dismissed, skip it. **Never** skip a re-raised `[AC]`/`[ARCH]`/`[SECURITY]` issue on those grounds.
 - Approval is gated on the `VERDICT:` line AND zero open BLOCKER/HIGH across all gates AND the repository's gate green (Phase 3.5) — not on fuzzy phrases like "looks good", and never on an ad-hoc test run standing in for the gate.
 - Preserve the PR's original intent. The only sanctioned scope expansion is the minimal direct fix for an explicit AC gap, a broken plan invariant, or a real security hole.

@@ -1,0 +1,11 @@
+Add truncate(text, limit) for previews
+## Description
+
+List views need a short preview of long titles. Add `truncate(text, limit)` in `textkit/truncate.py`.
+
+## Acceptance Criteria
+
+- [ ] Text that already fits in `limit` characters is returned unchanged
+- [ ] Otherwise the result is at most `limit` characters long, counting the trailing `…`
+- [ ] The cut never splits a word when there is a space to cut at: `truncate("hello wonderful world", 12)` returns `hello…`, and `truncate("hello wonderful world", 16)` returns `hello wonderful…`
+- [ ] `limit` smaller than 1 raises `ValueError`

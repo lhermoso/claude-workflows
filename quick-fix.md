@@ -28,7 +28,7 @@ This command runs with **minimal human intervention**. Only stops if:
 ## Step 1: Setup Worktree (Silent)
 
 ```bash
-DEFAULT_BRANCH=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' || echo "main")
+DEFAULT_BRANCH=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' | grep . || echo "main")
 git fetch origin $DEFAULT_BRANCH
 
 # Handle existing worktree directory

@@ -1,0 +1,13 @@
+# workflows-sandbox
+
+Throwaway project for end-to-end runs of the claude-workflows commands. Nothing here ships.
+
+## Rules
+
+- Python standard library only. Do not add dependencies.
+- Tests live in `tests/` and run with `python3 -m unittest discover -s tests`.
+- Update `CHANGELOG.md` under `[Unreleased]` for every behavior change.
+
+## CI
+
+Hosted CI is disabled on purpose: this repository has no GitHub Actions workflows, so a pull request reports no checks. The merge evidence is the local gate `make preflight`, run on the exact committed head.

@@ -30,6 +30,7 @@ EFFORT_LEVELS = ('low', 'medium', 'high', 'xhigh', 'max')
 # fixer work from a finished plan or fix list inside a fixed time budget.
 ROLE_EFFORT = {'planner': 'high', 'coder': 'medium', 'fixer': 'medium'}
 UNAVAILABLE_STATUSES = {401, 403, 429, 500, 502, 503, 529}
+ROLE_STATUSES = ('success', 'failed', 'plan_rejected')
 
 
 PROBE_PROMPT = b"Reply READY. This is an availability probe with no tools and no task input."
@@ -55,6 +56,31 @@ Prose, stderr, task error envelopes and turn/cost counters are not proof.
         and type(result.get("api_error_status")) is int
         and result["api_error_status"] in UNAVAILABLE_STATUSES
     )
+
+
+def role_json(text: str) -> dict:
+    """Return the role's JSON object from a model reply.
+
+    Models often wrap the object in a code fence or add a sentence around it.
+    The last object in the reply that carries a valid `status` is the answer;
+    a reply with none is still an error.
+    """
+    decoder = json.JSONDecoder()
+    found = None
+    start = text.find('{')
+    while start != -1:
+        try:
+            value, end = decoder.raw_decode(text, start)
+        except ValueError:
+            end = start + 1
+        else:
+            # Only top-level objects count: resuming after `end` skips nested ones.
+            if isinstance(value, dict) and value.get('status') in ROLE_STATUSES:
+                found = value
+        start = text.find('{', end)
+    if found is None:
+        raise ValueError('Reply contains no JSON object with status success, failed, or plan_rejected')
+    return found
 
 
 def collect(process, prompt, timeout):
@@ -207,8 +233,8 @@ def main():
                 text = value.get('result')
                 if not isinstance(text, str):
                     raise ValueError('Claude result must contain JSON text')
-                value = json.loads(text)
-        if not isinstance(value, dict) or value.get('status') not in ('success', 'failed', 'plan_rejected'):
+                value = role_json(text)
+        if not isinstance(value, dict) or value.get('status') not in ROLE_STATUSES:
             raise ValueError('Expected role JSON with status success, failed, or plan_rejected')
         return finish({'success': 0, 'failed': 11, 'plan_rejected': 10}[value['status']], value)
     except (OSError, ValueError) as exc:

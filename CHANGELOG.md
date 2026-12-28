@@ -11,6 +11,32 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ### Fixed
 
+- **A writer's result is no longer thrown away over its wrapping.**
+  `run_legacy_agent.py` required the reply to be nothing but the role's JSON
+  object, so a planner that finished its work and answered with the object
+  inside a code fence, or with a sentence around it, was recorded as
+  `{"status": "failed"}` (exit 5). The runner now takes the last top-level JSON
+  object in the reply that carries a valid `status`; a reply with none still
+  fails. Found by the first end-to-end sandbox run.
+- **The default-branch fallback fires.** `git symbolic-ref … | sed … || echo main`
+  never reached the fallback, because `sed` exits 0 on empty input; a clone
+  without `origin/HEAD` got an empty branch name. All commands now pipe through
+  `grep .` first.
+- **`/full-review` refuses to start on a dirty working tree.** After each
+  review the loop reverts uncommitted changes, assuming Codex left them, and
+  `gh pr checkout` carries local changes along; run in a clone with work in
+  progress, that would have deleted it. Phase 0 now stops and lists the dirty
+  paths. The run also returns the clone to the branch it started on.
+- **A verification round can no longer check an empty diff.** `REVIEWED_SHA`
+  is updated only after the round's prompt is written. The final summary says
+  how to carry the round 1 coverage matrix and checklist through verification
+  rounds, the follow-up issue drops items the fixes already resolved, and the
+  local gate names the checkout it runs in.
+- **Gaps the end-to-end run exposed in `issue-pipeline`.** The coder is told to
+  open the PR body with `## Summary`, which the review reads as the PR's intent;
+  the triager's effort and timeout are stated; a Codex `BLOCKED` verdict is
+  confirmed by the triager before anything is recorded under `Needs Léo`, and
+  `full-review.md` says the same.
 - **Writers no longer run blind to the repository's rules or at an unstated
   effort.** `run_legacy_agent.py` launched planner, coder and fixer with
   `--safe-mode`, which skips `CLAUDE.md`, hooks and settings, and with no
@@ -52,6 +78,31 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ### Changed
 
+- **`full-review`: one full review, then rounds that only verify fixes.**
+  `MAX_ITERATIONS = 10` full re-reviews is replaced by `MAX_ROUNDS = 3`
+  (`--max-rounds=N`): round 1 runs the four gates over the whole diff, later
+  rounds give Codex the iteration history and the fix diff since the SHA it
+  last reviewed. On real PRs, rounds past the third mostly found narrower
+  variants of fixes already made. CI-fix rounds are separate and capped at two.
+- **Plan adherence is part of the review, not a phase of its own.** With a plan
+  and no Implementation Report, round 1 checks the diff against the plan under
+  the architecture gate and lists only what diverged, is missing or was
+  unplanned; the orchestrator posts that as the Implementation Report.
+  `issue-pipeline` no longer runs the separate Codex verification pass or its
+  verify-fix cycles; `drain-issues` still runs its own and passes `--report`.
+- **`issue-pipeline` sizes the issue.** Small issues go straight to the coder,
+  medium ones get a planner, large or risky ones also get the Codex plan review
+  (`--size=small|medium|large`; `--size=large --max-rounds=10` is roughly the
+  old route). A coder that finds a small issue is not small returns
+  `plan_rejected` and the issue reruns as medium.
+- **`issue-pipeline`: no Prompt Enhancement, and the coder may read code.** The
+  Codex pre-analysis ran without seeing the code, right before a planner that
+  investigates it. The coder prompt no longer forbids exploring: the plan's
+  diagnosis and acceptance criteria are the contract, its file list and the
+  context brief are a starting point, and deviations go in the PR body.
+  New issues are created with acceptance criteria taken from the description
+  instead of generic ones.
+
 - **`drain-issues` / `issue-pipeline`: Fable plans and reviews alongside Codex,
   Opus only writes code.** `--plan-model` and `--review-model` now default to
   `fable` (planner; triager of Codex findings via
@@ -78,6 +129,12 @@ Types: `Added`, `Changed`, `Fixed`, `Removed`
 
 ### Added
 
+- **`tests/e2e/`: a disposable sandbox for end-to-end runs.**
+  `setup_sandbox.sh` creates a private throwaway repository with a small issue,
+  a large issue and (via `add_review_case.sh`) a pull request that breaks three
+  of its four acceptance criteria, so `/issue-pipeline` and the fix and
+  verification rounds of `/full-review` can be exercised without touching a real
+  project.
 - Legacy full-review, issue-pipeline and drain-issues writer dispatch through a
   Claude-primary/Grok-fallback runner, including planners, fixes and improvement
   rounds. A constant tool-free preflight permits structured auth/quota/API
