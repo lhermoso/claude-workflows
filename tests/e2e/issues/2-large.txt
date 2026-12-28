@@ -1,0 +1,13 @@
+More messages go out than the rate limit allows when sending from several threads
+## Description
+
+`Sender.send_all` sends from a thread pool, with one `RateLimiter` shared by all workers. With a limit of 100 per window we have seen runs deliver more than 100 messages in the same window. It does not happen every time, and never with a single worker, so the single-thread tests pass.
+
+We have not found where the extra sends come from. It may be the limiter, the sender, or how the two are used together.
+
+## Acceptance Criteria
+
+- [ ] With one `RateLimiter(limit=N)` shared by several threads that call it at the same time, no more than N calls are allowed inside one window
+- [ ] `Sender.send_all` never delivers more than the limit inside one window, whatever the number of workers
+- [ ] Single-thread behavior of `RateLimiter` and `Sender` is unchanged
+- [ ] No new dependencies

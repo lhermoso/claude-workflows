@@ -1,0 +1,16 @@
+slugify leaves leading and trailing hyphens
+## Description
+
+`slugify` in `textkit/slug.py` turns every run of non-alphanumeric characters into a hyphen, including the ones at the start and end of the text. Slugs built from titles that end in punctuation come out with a dangling hyphen.
+
+```python
+>>> from textkit.slug import slugify
+>>> slugify("Hello, World!")
+'hello-world-'
+```
+
+## Acceptance Criteria
+
+- [ ] `slugify("Hello, World!")` returns `hello-world`
+- [ ] `slugify("  --Already--  ")` returns `already`
+- [ ] `slugify("!!!")` returns an empty string
