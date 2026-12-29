@@ -6,6 +6,7 @@
 #
 #   tests/e2e/setup_sandbox.sh [repo-name]      default: workflows-sandbox
 #   DRY_RUN=1 tests/e2e/setup_sandbox.sh        build the local folder only
+#   SKIP_REVIEW_CASE=1 tests/e2e/setup_sandbox.sh   two issues, no ready-made PR (for /drain-issues)
 #
 # The local clone goes to $SANDBOX_HOME/<repo-name> (default
 # ~/claude-workflows-e2e), so the worktrees the pipeline creates beside it stay
@@ -49,7 +50,11 @@ for file in "$HERE"/issues/*.txt; do
   gh issue create --title "$(head -n 1 "$file")" --body "$(tail -n +2 "$file")"
 done
 
-"$HERE/add_review_case.sh"
+# A drain takes every open issue, so the ready-made review PR and its issue
+# would be worked a second time: leave them out for a /drain-issues run.
+if [ -z "${SKIP_REVIEW_CASE:-}" ]; then
+  "$HERE/add_review_case.sh"
+fi
 
 cat <<EOF
 

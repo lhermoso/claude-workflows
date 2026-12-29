@@ -200,7 +200,7 @@ print(json.dumps(value))
         self.assertEqual(self.records(),[])
 
     def test_all_legacy_entrypoints_have_explicit_dispatch(self):
-        for name in ('full-review.md','issue-pipeline.md','drain-issues.md'):
+        for name in ('full-review.md','issue-pipeline.md','drain-issues-legacy.md'):
             text=(ROOT/name).read_text()
             self.assertIn('## Mandatory provider dispatch',text)
             self.assertIn('references/legacy-provider-routing.md',text)
@@ -209,7 +209,9 @@ print(json.dumps(value))
             self.assertNotIn('retry the *identical* launch once',text)
         self.assertIn('--role fixer',(ROOT/'full-review.md').read_text())
         self.assertIn('--role planner',(ROOT/'issue-pipeline.md').read_text())
-        self.assertIn('--role coder',(ROOT/'drain-issues.md').read_text())
+        self.assertIn('--role coder',(ROOT/'drain-issues-legacy.md').read_text())
+        # The workflow drain starts native subagents: it must not claim the writer runner.
+        self.assertNotIn('--role coder',(ROOT/'drain-issues.md').read_text())
 
 if __name__ == '__main__':
     unittest.main()

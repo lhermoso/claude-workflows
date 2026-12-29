@@ -1,7 +1,7 @@
 # Provider routing for legacy commands
 
 This is the executable dispatch contract for the root `full-review.md`,
-`issue-pipeline.md`, and `drain-issues.md`. Apply it to initial launches AND all
+`issue-pipeline.md`, and `drain-issues-legacy.md`. Apply it to initial launches AND all
 fix, plan-rejection, verification-fix, and CI-fix rounds. A role name
 such as "coder agent (opus)" names a prompt and model, not a native Task launch.
 Do not launch a native Task first and then replay its work through this runner.
@@ -43,7 +43,7 @@ runs with `--safe-mode` and the prompt must carry every rule the writer needs.
 
 - `issue-pipeline`: planner (`--plan-model`, default `fable`), coder and every
   implementation/fix (`--code-model`, default `opus`).
-- `drain-issues`: same per issue, respecting `--max-parallel`; one writer per
+- `drain-issues-legacy`: same per issue, respecting `--max-parallel`; one writer per
   worktree. Wait for each process and consume its result before advancing.
 - `full-review`: Phase 3 accepted fix list goes to `--role fixer --model opus`;
   include the test commands and expected JSON. Its Git commit/push step remains
